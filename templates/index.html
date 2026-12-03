@@ -130,7 +130,7 @@
             </div>
             <div class="form-group" style="max-width: 120px;">
                 <label for="input-qtd">Quantidade:</label>
-                <input type="number" id="input-qtd" value="1" min="1">
+                <input type="number" id="input-qtd" min="1">
             </div>
             <div class="form-group" style="max-width: 220px;">
                 <label for="input-tipo">Tipo de Baixa:</label>
@@ -1615,13 +1615,19 @@ function renderizarTabelaConsulta(itens) {
 }
 
     
-    function adicionarItemLista() {
+function adicionarItemLista() {
         let codigoDigitado = inputCodigo.value.trim();
-        let quantidade = parseInt(inputQtd.value) || 1;
+        let quantidade = parseInt(inputQtd.value);
         let tipoSelecionado = document.getElementById('input-tipo').value;
 
         if (!codigoDigitado) {
             alert('Informe o código do produto.');
+            return;
+        }
+
+        if (isNaN(quantidade) || quantidade <= 0) {
+            alert('Informe uma quantidade válida.');
+            inputQtd.focus();
             return;
         }
 
@@ -1634,7 +1640,7 @@ function renderizarTabelaConsulta(itens) {
         }
 
         inputCodigo.value = '';
-        inputQtd.value = '1';
+        inputQtd.value = '';
         produtoSelecionadoTemp = null;
         divResultados.innerHTML = '';
         atualizarTabela();
