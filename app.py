@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 import uuid
 import time
 
-
+NOME_ABA_USUARIOS = 'usuario'
 app = Flask(__name__)
 
 NOME_PLANILHA_PRODUTOS = 'produtos_oficiais'
@@ -3326,3 +3326,175 @@ def buscar_valor_unitario_acessorio(planilha, codigo):
     except Exception:
         pass
     return ""
+
+
+
+
+
+def _obter_ou_criar_aba_usuario(planilha_mov):
+    try:
+        aba_user = planilha_mov.worksheet(NOME_ABA_USUARIOS)
+    except gspread.exceptions.WorksheetNotFound:
+        aba_user = planilha_mov.add_worksheet(title=NOME_ABA_USUARIOS, rows="200", cols="4")
+        aba_user.append_row(["ID", "USUARIO", "SENHA", "NOME"])
+        # Usuário inicial padrão caso a aba esteja sendo criada agora
+        aba_user.append_row([str(uuid.uuid4())[:8], "admin", "1234", "Administrador"])
+        return aba_user
+
+    linhas = aba_user.get_all_values()
+    if not linhas:
+        aba_user.append_row(["ID", "USUARIO", "SENHA", "NOME"])
+    return aba_user
+
+
+@app.route('/login_usuario', methods=['POST'])
+def login_usuario():
+    try:
+        dados = request.get_json(force=True, silent=True) or {}
+        usuario_input = str(dados.get('usuario', '')).strip()
+        senha_input = str(dados.get('senha', '')).strip()
+
+        if not usuario_input or not senha_input:
+            return jsonify({'sucesso': False, 'mensagem': 'Informe usuário e senha.'}), 400
+
+        gc = conectar_google_sheets()
+        if not gc:
+            return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
+
+        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        aba_user = _obter_ou_criar_aba_usuario(planilha_mov)
+        linhas = aba_user.get_all_values()
+
+        if len(linhas) < 2:
+            return jsonify({'sucesso': False, 'mensagem': 'Nenhum usuário cadastrado.'}), 401
+
+        cabecalhos = [str(c).strip().upper() for c in linhas[0]]
+        idx_user = cabecalhos.index("USUARIO") if "USUARIO" in cabecalhos else 1
+        idx_senha = cabecalhos.index("SENHA") if "SENHA" in cabecalhos else 2
+        idx_nome = cabecalhos.index("NOME") if "NOME" in cabecalhos else 3
+
+        for row in linhas[1:]:
+            if not any(row):
+                continue
+            u_val = str(row[idx_user]).strip() if len(row) > idx_user else ""
+            s_val = str(row[idx_senha]).strip() if len(row) > idx_senha else ""
+            n_val = str(row[idx_nome]).strip() if len(row) > idx_nome else u_val
+
+            if u_val.lower() == usuario_input.lower() and s_val == senha_input:
+                return jsonify({
+                    'sucesso': True,
+                    'usuario': u_val,
+                    'nome': n_val or u_val,
+                    'mensagem': 'Login realizado com sucesso!'
+                })
+
+        return jsonify({'sucesso': False, 'mensagem': 'Usuário ou senha inválidos.'}), 401
+    except Exception as e:
+        return jsonify({'sucesso': False, 'mensagem': f'Erro ao realizar login: {str(e)}'}), 500
+
+
+@app.route('/listar_usuarios', methods=['GET'])
+def listar_usuarios():
+    try:
+        gc = conectar_google_sheets()
+        if not gc:
+            return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
+
+        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        aba_user = _obter_ou_criar_aba_usuario(planilha_mov)
+        linhas = aba_user.get_all_values()
+
+        if len(linhas) < 2:
+            return jsonify({'sucesso': True, 'usuarios': []})
+
+        cabecalhos = [str(c).strip().upper() for c in linhas[0]]
+        idx_id = cabecalhos.index("ID") if "ID" in cabecalhos else 0
+        idx_user = cabecalhos.index("USUARIO") if "USUARIO" in cabecalhos else 1
+        idx_nome = cabecalhos.index("NOME") if "NOME" in cabecalhos else 3
+
+        usuarios = []
+        for idx, row in enumerate(linhas[1:], start=2):
+            if not any(row):
+                continue
+            u_id = str(row[idx_id]).strip() if len(row) > idx_id else str(idx)
+            u_login = str(row[idx_user]).strip() if len(row) > idx_user else ""
+            u_nome = str(row[idx_nome]).strip() if len(row) > idx_nome else u_login
+            if u_login:
+                usuarios.append({
+                    'id': u_id,
+                    'usuario': u_login,
+                    'nome': u_nome or u_login
+                })
+
+        return jsonify({'sucesso': True, 'usuarios': usuarios})
+    except Exception as e:
+        return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
+
+
+@app.route('/cadastrar_usuario', methods=['POST'])
+def cadastrar_usuario():
+    try:
+        dados = request.get_json(force=True, silent=True) or {}
+        usuario_novo = str(dados.get('usuario', '')).strip()
+        senha_nova = str(dados.get('senha', '')).strip()
+        nome_novo = str(dados.get('nome', '')).strip() or usuario_novo
+
+        if not usuario_novo or not senha_nova:
+            return jsonify({'sucesso': False, 'mensagem': 'Preencha usuário e senha.'}), 400
+
+        gc = conectar_google_sheets()
+        if not gc:
+            return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
+
+        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        aba_user = _obter_ou_criar_aba_usuario(planilha_mov)
+        linhas = aba_user.get_all_values()
+
+        cabecalhos = [str(c).strip().upper() for c in linhas[0]] if linhas else ["ID", "USUARIO", "SENHA", "NOME"]
+        idx_user = cabecalhos.index("USUARIO") if "USUARIO" in cabecalhos else 1
+
+        for row in linhas[1:]:
+            u_existente = str(row[idx_user]).strip() if len(row) > idx_user else ""
+            if u_existente.lower() == usuario_novo.lower():
+                return jsonify({'sucesso': False, 'mensagem': f'O usuário "{usuario_novo}" já está cadastrado.'}), 400
+
+        novo_id = str(uuid.uuid4())[:8]
+        aba_user.append_row([novo_id, usuario_novo, senha_nova, nome_novo], value_input_option='RAW')
+
+        return jsonify({'sucesso': True, 'mensagem': f'Usuário "{usuario_novo}" cadastrado na aba usuario!'})
+    except Exception as e:
+        return jsonify({'sucesso': False, 'mensagem': f'Erro ao cadastrar usuário: {str(e)}'}), 500
+
+
+@app.route('/excluir_usuario', methods=['POST'])
+def excluir_usuario():
+    try:
+        dados = request.get_json(force=True, silent=True) or {}
+        id_alvo = str(dados.get('id', '')).strip()
+        if not id_alvo:
+            return jsonify({'sucesso': False, 'mensagem': 'ID do usuário não informado.'}), 400
+
+        gc = conectar_google_sheets()
+        if not gc:
+            return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
+
+        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        aba_user = _obter_ou_criar_aba_usuario(planilha_mov)
+        linhas = aba_user.get_all_values()
+
+        if len(linhas) <= 2:
+            return jsonify({'sucesso': False, 'mensagem': 'Não é possível excluir o último usuário do sistema.'}), 400
+
+        cabecalhos = [str(c).strip().upper() for c in linhas[0]]
+        idx_id = cabecalhos.index("ID") if "ID" in cabecalhos else 0
+
+        for idx, row in enumerate(linhas[1:], start=2):
+            u_id = str(row[idx_id]).strip() if len(row) > idx_id else ""
+            if u_id == id_alvo:
+                aba_user.delete_rows(idx)
+                return jsonify({'sucesso': True, 'mensagem': 'Usuário excluído com sucesso!'})
+
+        return jsonify({'sucesso': False, 'mensagem': 'Usuário não encontrado.'}), 404
+    except Exception as e:
+        return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
+
