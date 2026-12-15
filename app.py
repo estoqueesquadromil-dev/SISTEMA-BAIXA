@@ -1103,8 +1103,8 @@ def salvar_lote_perdas():
         return jsonify({'sucesso': False, 'mensagem': 'Data ou itens de perda não informados!'}), 400
 
     try:
-        data_obj = datetime.strptime(data_lancamento, '%Y-%m-%d')
-        nome_aba_mes = data_obj.strftime('%Y-%m')
+        datetime.strptime(data_lancamento, '%Y-%m-%d')
+        nome_aba_total = 'perdas_total'
 
         gc = conectar_google_sheets()
         if not gc:
@@ -1114,11 +1114,10 @@ def salvar_lote_perdas():
 
         import uuid
         try:
-            sheet_mes = planilha_perdas.worksheet(nome_aba_mes)
+            sheet_total = planilha_perdas.worksheet(nome_aba_total)
         except gspread.exceptions.WorksheetNotFound:
-            # Adicionamos "ID" na primeira coluna para rastreio exato
-            sheet_mes = planilha_perdas.add_worksheet(title=nome_aba_mes, rows="1000", cols="7")
-            sheet_mes.append_row(["ID", "Data", "Tipo de Perda", "Quantidade", "Perfil", "Usuário/Registro", "Qtd_Sistema"])
+            sheet_total = planilha_perdas.add_worksheet(title=nome_aba_total, rows="2000", cols="7")
+            sheet_total.append_row(["ID", "Data", "Tipo de Perda", "Quantidade", "Perfil", "Usuário/Registro", "Qtd_Sistema"])
 
         linhas_para_adicionar = []
         for item in itens:
@@ -1127,22 +1126,18 @@ def salvar_lote_perdas():
                 val_float = float(str(item.get('quantidade', 0)).replace(',', '.').strip())
             except (ValueError, TypeError):
                 val_float = 0.0
-                
-            row_id = str(uuid.uuid4())[:8] # ID único curto
+
+            row_id = str(uuid.uuid4())[:8]
             quantidade_protegida = f"'{val_float:.3f}".replace('.', ',')
             perfil = item.get('perfil', 'Não')
-            
-            # Ordem exata com ID na coluna 1
+
             linhas_para_adicionar.append([row_id, data_lancamento, tipo_perda, val_float, perfil, 'Sistema', quantidade_protegida])
 
-        sheet_mes.append_rows(linhas_para_adicionar, value_input_option='RAW')
-        return jsonify({'sucesso': True, 'mensagem': f'Perdas guardadas com sucesso na aba {nome_aba_mes}!'})
+        sheet_total.append_rows(linhas_para_adicionar, value_input_option='RAW')
+        return jsonify({'sucesso': True, 'mensagem': f'Perdas guardadas com sucesso na aba {nome_aba_total}!'})
 
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': f'Erro ao salvar perdas: {str(e)}'}), 500
-
-
-
 
 
 @app.route('/consultar_perdas', methods=['GET'])
@@ -1158,48 +1153,43 @@ def consultar_perdas():
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
         planilha_perdas = gc.open(NOME_PLANILHA_PERDAS)
-        todas_abas = planilha_perdas.worksheets()
+        try:
+            aba = planilha_perdas.worksheet('perdas_total')
+        except gspread.exceptions.WorksheetNotFound:
+            return jsonify({'sucesso': True, 'itens': [], 'totais': {}})
 
         todos_registos = []
-        for aba in todas_abas:
-            nome_aba = aba.title.strip()
+        registos = aba.get_all_records()
+        for r in registos:
+            d = str(r.get('Data') or r.get('DATA') or '')
+            t = str(r.get('Tipo de Perda') or r.get('TIPO DE PERDA') or '')
+
+            raw_qtd = r.get('Qtd_Sistema') or r.get('QTD_SISTEMA') or r.get('Quantidade') or r.get('QUANTIDADE') or 0
             try:
-                datetime.strptime(nome_aba + '-01', '%Y-%m-%d')
+                qtd_limpa = str(raw_qtd).replace("'", "").replace(',', '.').strip()
+                q = float(qtd_limpa)
             except ValueError:
+                q = 0.0
+
+            p = str(r.get('Perfil') or r.get('PERFIL') or 'Não')
+
+            if data_inicio and d < data_inicio:
+                continue
+            if data_fim and d > data_fim:
+                continue
+            if tipo_filtro and t.lower() != tipo_filtro.lower():
+                continue
+            if perfil_filtro and p.lower() != perfil_filtro.lower():
                 continue
 
-            registos = aba.get_all_records()
-            for r in registos:
-                d = str(r.get('Data') or r.get('DATA') or '')
-                t = str(r.get('Tipo de Perda') or r.get('TIPO DE PERDA') or '')
-                
-                # BUSCA DIRETAMENTE DA COLUNA F ('Qtd_Sistema') PARA GARANTIR PRECISÃO TOTAL NO SISTEMA
-                raw_qtd = r.get('Qtd_Sistema') or r.get('QTD_SISTEMA') or r.get('Quantidade') or r.get('QUANTIDADE') or 0
-                try:
-                    # Remove a plica, troca vírgula por ponto e converte para float
-                    qtd_limpa = str(raw_qtd).replace("'", "").replace(',', '.').strip()
-                    q = float(qtd_limpa)
-                except ValueError:
-                    q = 0.0
+            todos_registos.append({
+                "ID": str(r.get('ID') or r.get('id') or '').strip(),
+                "Data": d,
+                "Tipo": t,
+                "Quantidade": q,
+                "Perfil": p
+            })
 
-                p = str(r.get('Perfil') or r.get('PERFIL') or 'Não')
-
-                if data_inicio and d < data_inicio:
-                    continue
-                if data_fim and d > data_fim:
-                    continue
-                if tipo_filtro and t.lower() != tipo_filtro.lower():
-                    continue
-                if perfil_filtro and p.lower() != perfil_filtro.lower():
-                    continue
-
-                todos_registos.append({
-                    "ID": str(r.get('ID') or r.get('id') or '').strip(), # <-- ADICIONE ESTA LINHA
-                    "Data": d,
-                    "Tipo": t,
-                    "Quantidade": q,
-                    "Perfil": p
-                })
         totais_por_tipo = {}
         for item in todos_registos:
             tp = item["Tipo"]
@@ -1209,7 +1199,7 @@ def consultar_perdas():
         totais_formatados = {k: round(v, 3) for k, v in totais_por_tipo.items()}
 
         return jsonify({
-            'sucesso': True, 
+            'sucesso': True,
             'itens': todos_registos,
             'totais': totais_formatados
         })
@@ -1218,53 +1208,48 @@ def consultar_perdas():
         return jsonify({'sucesso': False, 'mensagem': f'Erro ao consultar perdas: {str(e)}'}), 500
 
 
-
 @app.route('/excluir_perda', methods=['POST'])
 def excluir_perda():
     try:
         dados = request.get_json()
         id_item = str(dados.get('id', '')).strip()
-        
+
         if not id_item:
             return jsonify({'sucesso': False, 'mensagem': 'ID não fornecido.'}), 400
-            
+
         gc = conectar_google_sheets()
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
         planilha = gc.open(NOME_PLANILHA_PERDAS)
-        
-        encontrou = False
-        for aba in planilha.worksheets():
-            try:
-                linhas = aba.get_all_values()
-                if not linhas or len(linhas) < 2:
-                    continue
-                cabecalhos = [str(c).strip().upper() for c in linhas[0]]
-                if "ID" not in cabecalhos:
-                    continue
-                col_id_idx = cabecalhos.index("ID") + 1
-                
-                for idx in range(2, len(linhas) + 1):
-                    row = linhas[idx - 1]
-                    val_id = str(row[col_id_idx - 1]).strip() if len(row) >= col_id_idx else ""
-                    if val_id == id_item:
-                        aba.delete_rows(idx)
-                        encontrou = True
-                        break
-                if encontrou:
-                    break
-            except Exception:
-                continue
-                
-        if encontrou:
-            return jsonify({'sucesso': True, 'mensagem': 'Registo excluído com sucesso!'})
-        else:
+        try:
+            aba = planilha.worksheet('perdas_total')
+        except gspread.exceptions.WorksheetNotFound:
+            return jsonify({'sucesso': False, 'mensagem': 'Aba perdas_total não encontrada.'}), 404
+
+        linhas = aba.get_all_values()
+        if not linhas or len(linhas) < 2:
             return jsonify({'sucesso': False, 'mensagem': 'Registo não encontrado pelo ID.'}), 404
-            
+
+        cabecalhos = [str(c).strip().upper() for c in linhas[0]]
+        if "ID" not in cabecalhos:
+            return jsonify({'sucesso': False, 'mensagem': 'Coluna ID não encontrada.'}), 400
+
+        col_id_idx = cabecalhos.index("ID") + 1
+        for idx in range(2, len(linhas) + 1):
+            row = linhas[idx - 1]
+            val_id = str(row[col_id_idx - 1]).strip() if len(row) >= col_id_idx else ""
+            if val_id == id_item:
+                aba.delete_rows(idx)
+                return jsonify({'sucesso': True, 'mensagem': 'Registo excluído com sucesso!'})
+
+        return jsonify({'sucesso': False, 'mensagem': 'Registo não encontrado pelo ID.'}), 404
+
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
+```[cite: 9]
 
+Pronto — sem criar função nova nem alterar outras rotas do seu `app.py`[cite: 9].
 
 
 
