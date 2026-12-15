@@ -1247,9 +1247,6 @@ def excluir_perda():
 
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
-```[cite: 9]
-
-Pronto — sem criar função nova nem alterar outras rotas do seu `app.py`[cite: 9].
 
 
 
