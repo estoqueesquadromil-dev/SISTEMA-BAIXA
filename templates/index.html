@@ -10,6 +10,106 @@
     
     <style>
 
+
+
+        .topbar-sistema {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-bottom: 12px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid #e9ecef;
+        }
+        .topbar-sistema h1 {
+            margin: 0;
+        }
+        .sessao-usuario-box {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            background: #f0f4f8;
+            padding: 8px 12px;
+            border-radius: 6px;
+            border: 1px solid #d6e0eb;
+        }
+        .usuario-logado-texto {
+            font-size: 14px;
+            font-weight: bold;
+            color: #0056b3;
+        }
+        .btn-sair {
+            background-color: #dc3545;
+            color: white;
+            border: none;
+            padding: 8px 14px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 14px;
+            min-height: 38px;
+        }
+        .btn-sair:hover {
+            background-color: #b02a37;
+        }
+        #tela-login-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.72);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 15px;
+            z-index: 10000;
+        }
+        .card-login {
+            width: 100%;
+            max-width: 400px;
+            background: #fff;
+            padding: 24px;
+            border-radius: 8px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
+            box-sizing: border-box;
+        }
+        .card-login h2 {
+            margin-top: 0;
+            color: #0056b3;
+            font-size: 20px;
+            margin-bottom: 16px;
+        }
+        .card-login .form-group {
+            margin-bottom: 14px;
+        }
+        .card-login input[type="password"] {
+            width: 100%;
+            padding: 10px;
+            box-sizing: border-box;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            font-size: 15px;
+        }
+        .btn-entrar {
+            width: 100%;
+            background-color: #0056b3;
+            color: white;
+            border: none;
+            padding: 12px;
+            font-size: 16px;
+            font-weight: bold;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        #mensagem-login {
+            margin-top: 12px;
+            padding: 8px 10px;
+            border-radius: 4px;
+            font-size: 13px;
+            font-weight: bold;
+            display: none;
+        }
+
                 /* Destaca o código duplicado em vermelho forte */
         .codigo-duplicado {
           color: #dc3545 !important;
@@ -100,8 +200,33 @@
 </head>
 <body>
 
-<div class="container">
-    <h1>Sistema de Baixa de Inventário</h1>
+
+    <!-- TELA DE LOGIN -->
+<div id="tela-login-overlay">
+    <div class="card-login">
+        <h2>Login do Sistema</h2>
+        <form id="form-login-sistema" onsubmit="realizarLoginSistema(event)">
+            <div class="form-group">
+                <label for="login-usuario">Usuário:</label>
+                <input type="text" id="login-usuario" placeholder="Digite seu usuário" autocomplete="username" required>
+            </div>
+            <div class="form-group">
+                <label for="login-senha">Senha:</label>
+                <input type="password" id="login-senha" placeholder="Digite sua senha" autocomplete="current-password" required>
+            </div>
+            <button type="submit" id="btn-entrar-sistema" class="btn-entrar">Entrar</button>
+            <div id="mensagem-login" class="erro"></div>
+        </form>
+    </div>
+</div>
+
+<div class="topbar-sistema">
+        <h1>Sistema de Baixa de Inventário</h1>
+        <div class="sessao-usuario-box">
+            <span id="label-usuario-logado" class="usuario-logado-texto">Usuário: -</span>
+            <button type="button" class="btn-sair" onclick="sairDoSistema()">Sair</button>
+        </div>
+</div>
 
     <div class="abas">
         <button class="btn-aba ativo" onclick="mudarAba('baixa', this)">Baixa</button>
@@ -113,6 +238,7 @@
         <button class="btn-aba" onclick="mudarAba('etiqueta', this)">Etiqueta</button>
         <button class="btn-aba" onclick="mudarAba('acessorios', this)">Acessórios</button>
         <button class="btn-aba" onclick="mudarAba('recebimento', this)">Recebimento</button>
+        <button class="btn-aba" onclick="mudarAba('usuario', this)">Usuário</button>
     </div>
 
     <!-- PAINEL 1: REALIZAR BAIXA -->
@@ -1087,7 +1213,51 @@
     </div>
 </div>
 
+<!-- PAINEL USUÁRIO -->
+<div id="painel-usuario" class="painel">
+    <h2>Cadastro de Usuários</h2>
+    <p style="color: #666; font-size: 14px; margin-top: 0;">
+        Os logins e senhas são salvos na aba <strong>usuario</strong> da planilha <strong>MOVIMENTACAO_NOMUS</strong>.
+    </p>
 
+    <div class="form-row" style="background: #f8f9fa; padding: 15px; border-radius: 6px; border: 1px solid #ddd;">
+        <div class="form-group">
+            <label for="novo-usuario-nome">Nome Completo:</label>
+            <input type="text" id="novo-usuario-nome" placeholder="Ex: João Silva">
+        </div>
+        <div class="form-group">
+            <label for="novo-usuario-login">Usuário (Login):</label>
+            <input type="text" id="novo-usuario-login" placeholder="Ex: joao.silva">
+        </div>
+        <div class="form-group">
+            <label for="novo-usuario-senha">Senha:</label>
+            <input type="password" id="novo-usuario-senha" placeholder="Digite a senha" style="width: 100%; padding: 10px; box-sizing: border-box; border: 1px solid #ccc; border-radius: 4px; font-size: 15px;">
+        </div>
+        <div>
+            <button type="button" id="btn-cadastrar-usuario" class="btn-adicionar" style="background-color: #28a745; font-weight: bold;" onclick="cadastrarNovoUsuario()">
+                Cadastrar Usuário
+            </button>
+        </div>
+    </div>
+
+    <h3 style="margin-top: 25px;">Usuários Cadastrados</h3>
+    <div class="table-responsive">
+        <table id="tabela-usuarios">
+            <thead>
+                <tr>
+                    <th>Nome</th>
+                    <th>Usuário</th>
+                    <th style="width: 110px; text-align: center;">Ações</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td colspan="3" style="text-align: center; color: #777;">Abra a aba ou clique para carregar os usuários.</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</div>
 
     
     
@@ -1498,6 +1668,15 @@ function mudarAba(aba, btn) {
         }
         if (typeof carregarDadosRecebimento === 'function') {
             carregarDadosRecebimento();
+        }
+    } else if (aba === 'usuario') {
+        let painel = document.getElementById('painel-usuario');
+        if (painel) {
+            painel.style.display = 'block';
+            painel.classList.add('ativo');
+        }
+        if (typeof carregarListaUsuarios === 'function') {
+            carregarListaUsuarios();
         }
     }
 
@@ -4513,7 +4692,180 @@ async function aplicarValoresAcessoriosAnteriores() {
     }
 }
 
-    
+const CHAVE_SESSAO_USUARIO = 'usuarioLogadoSistemaBaixa';
+
+function atualizarInterfaceUsuarioLogado() {
+    const raw = sessionStorage.getItem(CHAVE_SESSAO_USUARIO);
+    const overlay = document.getElementById('tela-login-overlay');
+    const labelUser = document.getElementById('label-usuario-logado');
+
+    if (raw) {
+        try {
+            const dadosUser = JSON.parse(raw);
+            if (labelUser) {
+                labelUser.textContent = `Logado: ${dadosUser.nome || dadosUser.usuario}`;
+            }
+            if (overlay) overlay.style.display = 'none';
+            return;
+        } catch (e) {
+            sessionStorage.removeItem(CHAVE_SESSAO_USUARIO);
+        }
+    }
+
+    if (labelUser) labelUser.textContent = 'Usuário: -';
+    if (overlay) overlay.style.display = 'flex';
+}
+
+async function realizarLoginSistema(event) {
+    if (event) event.preventDefault();
+
+    const usuario = document.getElementById('login-usuario').value.trim();
+    const senha = document.getElementById('login-senha').value.trim();
+    const msgEl = document.getElementById('mensagem-login');
+    const btnEntrar = document.getElementById('btn-entrar-sistema');
+
+    msgEl.style.display = 'none';
+    btnEntrar.disabled = true;
+    btnEntrar.textContent = 'Entrando...';
+
+    try {
+        const resp = await fetch('/login_usuario', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ usuario, senha })
+        });
+        const res = await resp.json();
+
+        if (res.sucesso) {
+            sessionStorage.setItem(CHAVE_SESSAO_USUARIO, JSON.stringify({
+                usuario: res.usuario,
+                nome: res.nome
+            }));
+            document.getElementById('login-senha').value = '';
+            atualizarInterfaceUsuarioLogado();
+        } else {
+            msgEl.textContent = res.mensagem || 'Usuário ou senha inválidos.';
+            msgEl.style.display = 'block';
+        }
+    } catch (e) {
+        msgEl.textContent = 'Erro de comunicação ao tentar fazer login.';
+        msgEl.style.display = 'block';
+    } finally {
+        btnEntrar.disabled = false;
+        btnEntrar.textContent = 'Entrar';
+    }
+}
+
+function sairDoSistema() {
+    sessionStorage.removeItem(CHAVE_SESSAO_USUARIO);
+    document.getElementById('login-senha').value = '';
+    atualizarInterfaceUsuarioLogado();
+    document.getElementById('login-usuario').focus();
+}
+
+async function cadastrarNovoUsuario() {
+    const nomeInput = document.getElementById('novo-usuario-nome');
+    const userInput = document.getElementById('novo-usuario-login');
+    const senhaInput = document.getElementById('novo-usuario-senha');
+    const btnCad = document.getElementById('btn-cadastrar-usuario');
+
+    const nome = nomeInput.value.trim();
+    const usuario = userInput.value.trim();
+    const senha = senhaInput.value.trim();
+
+    if (!usuario || !senha) {
+        alert('Informe o usuário (login) e a senha.');
+        return;
+    }
+
+    btnCad.disabled = true;
+    btnCad.textContent = 'Salvando...';
+
+    try {
+        const resp = await fetch('/cadastrar_usuario', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ nome, usuario, senha })
+        });
+        const res = await resp.json();
+
+        if (res.sucesso) {
+            alert(res.mensagem);
+            nomeInput.value = '';
+            userInput.value = '';
+            senhaInput.value = '';
+            carregarListaUsuarios();
+        } else {
+            alert('Atenção: ' + (res.mensagem || 'Não foi possível cadastrar.'));
+        }
+    } catch (e) {
+        alert('Erro de comunicação ao cadastrar usuário.');
+    } finally {
+        btnCad.disabled = false;
+        btnCad.textContent = 'Cadastrar Usuário';
+    }
+}
+
+async function carregarListaUsuarios() {
+    const tbody = document.querySelector('#tabela-usuarios tbody');
+    if (!tbody) return;
+    tbody.innerHTML = '<tr><td colspan="3" style="text-align: center;">Carregando usuários...</td></tr>';
+
+    try {
+        const resp = await fetch('/listar_usuarios');
+        const res = await resp.json();
+
+        if (!res.sucesso) {
+            tbody.innerHTML = `<tr><td colspan="3" style="text-align: center; color: red;">${res.mensagem || 'Erro ao carregar.'}</td></tr>`;
+            return;
+        }
+
+        if (!res.usuarios || res.usuarios.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="3" style="text-align: center; color: #777;">Nenhum usuário cadastrado.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = '';
+        res.usuarios.forEach(u => {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td>${u.nome}</td>
+                <td><strong>${u.usuario}</strong></td>
+                <td style="text-align: center;">
+                    <button type="button" class="btn-acao btn-excluir" onclick="excluirUsuarioPlanilha('${u.id}', '${u.usuario}')">Excluir</button>
+                </td>
+            `;
+            tbody.appendChild(tr);
+        });
+    } catch (e) {
+        tbody.innerHTML = '<tr><td colspan="3" style="text-align: center; color: red;">Erro ao carregar usuários.</td></tr>';
+    }
+}
+
+async function excluirUsuarioPlanilha(idUsuario, loginUsuario) {
+    if (!confirm(`Deseja realmente excluir o usuário "${loginUsuario}"?`)) return;
+
+    try {
+        const resp = await fetch('/excluir_usuario', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: idUsuario })
+        });
+        const res = await resp.json();
+        if (res.sucesso) {
+            alert(res.mensagem);
+            carregarListaUsuarios();
+        } else {
+            alert('Atenção: ' + (res.mensagem || 'Erro ao excluir.'));
+        }
+    } catch (e) {
+        alert('Erro de comunicação ao excluir usuário.');
+    }
+}
+
+document.addEventListener("DOMContentLoaded", function() {
+    atualizarInterfaceUsuarioLogado();
+});    
 
 </script>
 
