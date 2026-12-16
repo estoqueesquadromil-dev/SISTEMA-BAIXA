@@ -1350,7 +1350,13 @@ document.addEventListener("DOMContentLoaded", function() {
         inputInicioB.value = primeiroDiaIso;
         inputFimB.value = dataIso;
     }
+
+    if (typeof carregarPesosMetroVidro === 'function') {
+        carregarPesosMetroVidro();
+    }
 });
+
+
 
  // --- AUTOCOMPLETE PARA A ABA BAIXA ---
 // --- AUTOCOMPLETE OTIMIZADO PARA A ABA BAIXA (COM DEBOUNCE E ABORT) ---
@@ -1857,6 +1863,7 @@ function mudarAba(aba, btn) {
         if (typeof carregarPesosMetroVidro === 'function') {
             carregarPesosMetroVidro();
         }
+
         if (typeof consultarPerdasServidor === 'function') {
             consultarPerdasServidor();
         }
