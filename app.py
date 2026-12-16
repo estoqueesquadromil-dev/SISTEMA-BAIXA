@@ -1092,6 +1092,105 @@ def exportar_excel_ordens():
 # MÓDULO DE PERDAS (ABA kg-m)
 # ==========================================
 NOME_PLANILHA_PERDAS = 'Perdas'
+NOME_ABA_PESO_M2 = 'PESO METRO QUADRADO'
+
+def _obter_ou_criar_aba_peso_m2(planilha_perdas):
+    try:
+        aba = planilha_perdas.worksheet(NOME_ABA_PESO_M2)
+    except gspread.exceptions.WorksheetNotFound:
+        aba = planilha_perdas.add_worksheet(title=NOME_ABA_PESO_M2, rows="100", cols="2")
+        aba.append_row(["CODIGO", "KG/METRO"])
+        return aba
+
+    linhas = aba.get_all_values()
+    if not linhas:
+        aba.append_row(["CODIGO", "KG/METRO"])
+    return aba
+
+@app.route('/consultar_peso_metro_vidro', methods=['GET'])
+def consultar_peso_metro_vidro():
+    try:
+        gc = conectar_google_sheets()
+        if not gc:
+            return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
+
+        planilha = gc.open(NOME_PLANILHA_PERDAS)
+        aba = _obter_ou_criar_aba_peso_m2(planilha)
+        linhas = aba.get_all_values()
+
+        pesos = {}
+        for row in linhas[1:]:
+            if not any(row):
+                continue
+            cod = str(row[0]).strip().upper() if len(row) >= 1 else ""
+            raw_val = str(row[1]).strip().replace(',', '.') if len(row) >= 2 else ""
+            if cod and raw_val:
+                try:
+                    pesos[cod] = float(raw_val)
+                except ValueError:
+                    pass
+
+        return jsonify({'sucesso': True, 'pesos': pesos})
+    except Exception as e:
+        return jsonify({'sucesso': False, 'mensagem': f'Erro ao carregar peso/m²: {str(e)}'}), 500
+
+@app.route('/salvar_peso_metro_vidro', methods=['POST'])
+def salvar_peso_metro_vidro():
+    try:
+        dados = request.get_json(force=True, silent=True) or {}
+        pesos_recebidos = dados.get('pesos', {})
+
+        if not pesos_recebidos or not isinstance(pesos_recebidos, dict):
+            return jsonify({'sucesso': False, 'mensagem': 'Nenhum peso informado.'}), 400
+
+        gc = conectar_google_sheets()
+        if not gc:
+            return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
+
+        planilha = gc.open(NOME_PLANILHA_PERDAS)
+        aba = _obter_ou_criar_aba_peso_m2(planilha)
+        linhas = aba.get_all_values()
+
+        mapa_linhas = {}
+        for idx, row in enumerate(linhas[1:], start=2):
+            cod = str(row[0]).strip().upper() if len(row) >= 1 else ""
+            if cod:
+                mapa_linhas[cod] = idx
+
+        updates_lote = []
+        novas_linhas = []
+
+        for cod_raw, val_raw in pesos_recebidos.items():
+            cod = str(cod_raw).strip().upper()
+            if not cod:
+                continue
+            texto_val = str(val_raw).strip().replace(',', '.')
+            if not texto_val:
+                continue
+            try:
+                val_float = float(texto_val)
+                if val_float <= 0:
+                    return jsonify({'sucesso': False, 'mensagem': f'O peso/m² de {cod} deve ser maior que zero.'}), 400
+            except ValueError:
+                return jsonify({'sucesso': False, 'mensagem': f'Valor inválido para {cod}.'}), 400
+
+            if cod in mapa_linhas:
+                linha_idx = mapa_linhas[cod]
+                updates_lote.append({
+                    'range': f'B{linha_idx}',
+                    'values': [[val_float]]
+                })
+            else:
+                novas_linhas.append([cod, val_float])
+
+        if updates_lote:
+            aba.batch_update(updates_lote, value_input_option='USER_ENTERED')
+        if novas_linhas:
+            aba.append_rows(novas_linhas, value_input_option='USER_ENTERED')
+
+        return jsonify({'sucesso': True, 'mensagem': 'Pesos por m² salvos com sucesso na aba PESO METRO QUADRADO!'})
+    except Exception as e:
+        return jsonify({'sucesso': False, 'mensagem': f'Erro ao salvar peso/m²: {str(e)}'}), 500
 
 @app.route('/salvar_lote_perdas', methods=['POST'])
 def salvar_lote_perdas():
@@ -1112,7 +1211,6 @@ def salvar_lote_perdas():
 
         planilha_perdas = gc.open(NOME_PLANILHA_PERDAS)
 
-        import uuid
         try:
             sheet_total = planilha_perdas.worksheet(nome_aba_total)
         except gspread.exceptions.WorksheetNotFound:
