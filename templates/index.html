@@ -1454,7 +1454,27 @@ let pesosMetroVidroCache = {
     VC22: 0
 };
 
-async function carregarPesosMetroVidro() {
+let ultimoCarregamentoPesosVidro = 0;
+const TEMPO_CACHE_PESOS_MS = 5 * 60 * 1000; // 5 minutos
+
+async function carregarPesosMetroVidro(forcarAtualizacao = false) {
+    const agora = Date.now();
+    const temCacheValido =
+        !forcarAtualizacao &&
+        ultimoCarregamentoPesosVidro > 0 &&
+        (agora - ultimoCarregamentoPesosVidro) < TEMPO_CACHE_PESOS_MS;
+
+    if (temCacheValido) {
+        VIDROS_CONVERSAO_KG_M2.forEach(cod => {
+            const inputEl = document.getElementById(`peso-m2-${cod}`);
+            if (inputEl && pesosMetroVidroCache[cod] > 0) {
+                inputEl.value = pesosMetroVidroCache[cod].toFixed(2).replace('.', ',');
+            }
+        });
+        calcularPreviewVidroKg();
+        return;
+    }
+
     try {
         const resp = await fetch('/consultar_peso_metro_vidro');
         const dados = await resp.json();
@@ -1467,12 +1487,14 @@ async function carregarPesosMetroVidro() {
                     inputEl.value = pesosMetroVidroCache[cod].toFixed(2).replace('.', ',');
                 }
             });
+            ultimoCarregamentoPesosVidro = Date.now();
             calcularPreviewVidroKg();
         }
     } catch (e) {
         console.error('Erro ao carregar pesos por m²:', e);
     }
 }
+
 
 async function salvarPesosMetroVidro() {
     const btn = document.getElementById('btn-salvar-peso-m2');
@@ -1513,6 +1535,7 @@ async function salvarPesosMetroVidro() {
             Object.entries(payload).forEach(([cod, val]) => {
                 pesosMetroVidroCache[cod] = val;
             });
+            ultimoCarregamentoPesosVidro = Date.now();
             calcularPreviewVidroKg();
             alert(res.mensagem);
         } else {
@@ -1527,6 +1550,7 @@ async function salvarPesosMetroVidro() {
         }
     }
 }
+
 
 function obterFatorPesoM2Vidro(tipo) {
     const cod = String(tipo || '').trim().toUpperCase();
