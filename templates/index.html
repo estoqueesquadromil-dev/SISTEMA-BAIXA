@@ -647,6 +647,32 @@
 <!-- PAINEL KG-M (PERDAS E APONTAMENTOS) -->
 <div id="kg-m" class="painel" style="display: none;">
     <h2>Gestão de Perdas e Apontamentos (kg-m)</h2>
+
+    <!-- Bloco Fixo: Configuração do Peso por Metro Quadrado (kg/m²) dos Vidros -->
+    <div style="background: #eef4fc; padding: 14px; border-radius: 6px; margin-top: 15px; border: 1px solid #cce0f5;">
+        <div style="font-weight: bold; color: #0056b3; margin-bottom: 10px; font-size: 14px;">
+            Configuração Fixa: Peso por Metro Quadrado (kg/m²) — Aba "PESO METRO QUADRADO"
+        </div>
+        <div style="display: flex; gap: 15px; flex-wrap: wrap; align-items: flex-end;">
+            <div style="flex: 1; min-width: 130px; max-width: 180px;">
+                <label for="peso-m2-VI22" style="display: block; margin-bottom: 4px; font-size: 13px; font-weight: bold;">VI22 (kg/m²):</label>
+                <input type="text" id="peso-m2-VI22" placeholder="Ex: 10,00" oninput="calcularPreviewVidroKg()" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px;">
+            </div>
+            <div style="flex: 1; min-width: 130px; max-width: 180px;">
+                <label for="peso-m2-VB22" style="display: block; margin-bottom: 4px; font-size: 13px; font-weight: bold;">VB22 (kg/m²):</label>
+                <input type="text" id="peso-m2-VB22" placeholder="Ex: 10,00" oninput="calcularPreviewVidroKg()" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px;">
+            </div>
+            <div style="flex: 1; min-width: 130px; max-width: 180px;">
+                <label for="peso-m2-VC22" style="display: block; margin-bottom: 4px; font-size: 13px; font-weight: bold;">VC22 (kg/m²):</label>
+                <input type="text" id="peso-m2-VC22" placeholder="Ex: 10,00" oninput="calcularPreviewVidroKg()" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px;">
+            </div>
+            <div>
+                <button type="button" id="btn-salvar-peso-m2" onclick="salvarPesosMetroVidro()" style="padding: 9px 16px; background-color: #0056b3; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold;">
+                    Salvar Peso/m²
+                </button>
+            </div>
+        </div>
+    </div>
     
     <!-- Formulário de Lançamento -->
     <div style="background: #f8f9fa; padding: 15px; border-radius: 6px; margin-top: 15px; border: 1px solid #ddd;">
@@ -663,7 +689,6 @@
                 <select id="perda-tipo" onchange="verificarTipoPerda(this)" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px;">
                     <option value="Transporte">Transporte</option>
                     <option value="Defeito">Defeito</option>
-                    <option value="Reparo">Reparo</option>
                     <option value="Produção">Produção</option>
                     <option value="Pintura Branco">Pintura Branco</option>
                     <option value="Pintura Preto">Pintura Preto</option>
@@ -673,17 +698,18 @@
                     <option value="BJ03">BJ03</option>
                     <option value="BJ05">BJ05</option>
                     <option value="BJ06L">BJ06L</option>
-                    <option value="SUCBA">SUCBA</option>
                     <option value="Sucata Baguete">Sucata Baguete</option>
                     <option value="VB22">VB22</option>
                     <option value="VC22">VC22</option>
                     <option value="VF22">VF22</option>
                     <option value="VI22">VI22</option>
+                    <option value="SUCBA">SUCBA</option>
+                    <option value="Reparo">Reparo</option>
                 </select>
             </div>            
             <div style="flex: 1; min-width: 120px;">
-                <label for="perda-qtd" style="display: block; margin-bottom: 5px; font-weight: bold;">Quantidade:</label>
-                <input type="text" id="perda-qtd" placeholder="Ex: 1,200" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px;">
+                <label id="label-perda-qtd" for="perda-qtd" style="display: block; margin-bottom: 5px; font-weight: bold;">Quantidade:</label>
+                <input type="text" id="perda-qtd" placeholder="Ex: 1,200" oninput="calcularPreviewVidroKg()" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px;">
             </div>
             
             <div style="display: flex; align-items: center; height: 38px; gap: 8px; min-width: 100px;">
@@ -697,7 +723,23 @@
         </div>
     </div>
 
+    <!-- Preview de Conversão kg -> m² para VI22, VB22 e VC22 -->
+    <div id="container-preview-vidro-kg" style="display: none; width: 100%; margin-top: 15px; background: #e8f5e9; padding: 12px; border-radius: 6px; border: 1px solid #c8e6c9; align-items: center; gap: 20px; flex-wrap: wrap;">
+        <div style="flex: 1; min-width: 160px;">
+            <span style="font-size: 11px; font-weight: bold; color: #555; display: block;">PESO DIGITADO (kg):</span>
+            <span id="preview-vidro-kg" style="font-size: 16px; font-weight: bold; color: #333;">0,000 kg</span>
+        </div>
+        <div style="flex: 1; min-width: 160px;">
+            <span style="font-size: 11px; font-weight: bold; color: #555; display: block;">PESO/M² CADASTRADO:</span>
+            <span id="preview-vidro-fator" style="font-size: 16px; font-weight: bold; color: #0056b3;">0,000 kg/m²</span>
+        </div>
+        <div style="flex: 1; min-width: 180px; background: white; padding: 8px 12px; border-radius: 4px; border: 1px solid #b7dfc0; text-align: center;">
+            <span style="font-size: 11px; font-weight: bold; color: #2e7d32; display: block;">METRO QUADRADO A SALVAR (m²):</span>
+            <span id="preview-vidro-m2-calc" style="font-size: 18px; font-weight: bold; color: #28a745;">0,000 m²</span>
+        </div>
+    </div>
 
+    <!-- Bloco VF22 (mantido sem alterações) -->
     <div id="container-medidas-vidro" style="display: none; width: 100%; margin-top: 15px; background: #eef4fc; padding: 12px; border-radius: 6px; border: 1px solid #cce0f5; align-items: center; gap: 15px; flex-wrap: wrap;">
         <div style="flex: 1; min-width: 130px;">
             <label style="font-size: 13px; font-weight: bold; color: #0056b3;">Medida 1:</label>
@@ -724,7 +766,7 @@
                     <tr style="background-color: #e9ecef; text-align: left;">
                         <th style="padding: 8px; border: 1px solid #ddd;">Data</th>
                         <th style="padding: 8px; border: 1px solid #ddd;">Tipo de Perda</th>
-                        <th style="padding: 8px; border: 1px solid #ddd;">Quantidade</th>
+                        <th style="padding: 8px; border: 1px solid #ddd;">Quantidade (a Salvar)</th>
                         <th style="padding: 8px; border: 1px solid #ddd;">Perfil</th>
                         <th style="padding: 8px; border: 1px solid #ddd; text-align: center;">Ações</th>
                     </tr>
@@ -762,7 +804,6 @@
                     <option value="">Todos os Tipos</option>
                     <option value="Transporte">Transporte</option>
                     <option value="Defeito">Defeito</option>
-                    <option value="Reparo">Reparo</option>
                     <option value="Produção">Produção</option>
                     <option value="Pintura Branco">Pintura Branco</option>
                     <option value="Pintura Preto">Pintura Preto</option>
@@ -772,8 +813,13 @@
                     <option value="BJ03">BJ03</option>
                     <option value="BJ05">BJ05</option>
                     <option value="BJ06L">BJ06L</option>
-                    <option value="SUCBA">SUCBA</option>
                     <option value="Sucata Baguete">Sucata Baguete</option>
+                    <option value="VB22">VB22</option>
+                    <option value="VC22">VC22</option>
+                    <option value="VF22">VF22</option>
+                    <option value="VI22">VI22</option>
+                    <option value="SUCBA">SUCBA</option>
+                    <option value="Reparo">Reparo</option>
                 </select>
             </div>
             
@@ -810,13 +856,14 @@
                 </thead>
                 <tbody>
                     <tr>
-                        <td colspan="4" style="text-align: center; color: #777; padding: 15px;">Faça uma consulta para ver os registos.</td>
+                        <td colspan="5" style="text-align: center; color: #777; padding: 15px;">Faça uma consulta para ver os registos.</td>
                     </tr>
                 </tbody>
             </table>
         </div>
     </div>
 </div>
+
 
 <!-- PAINEL 4: ETIQUETA -->
 <div id="painel-etiqueta" class="painel">
@@ -1394,22 +1441,146 @@ async function carregarSaldosCache() {
 carregarSaldosCache();
 
 
-// Controla a exibição dos campos de medida exclusivamente para o VF22
-function verificarTipoPerda(selectEl) {
-    let tipo = selectEl.value;
-    let containerVidro = document.getElementById('container-medidas-vidro');
-    let grupoQtd = document.getElementById('perda-qtd').closest('div'); // Grupo do input de quantidade normal
+const VIDROS_CONVERSAO_KG_M2 = ['VI22', 'VB22', 'VC22'];
+let pesosMetroVidroCache = {
+    VI22: 0,
+    VB22: 0,
+    VC22: 0
+};
 
-    if (tipo === 'VF22') {
-        if (containerVidro) containerVidro.style.display = 'flex';
-        if (grupoQtd) grupoQtd.style.display = 'none'; // Oculta kg no VF22
-    } else {
-        if (containerVidro) containerVidro.style.display = 'none';
-        if (grupoQtd) grupoQtd.style.display = 'block'; // Mostra kg para todos os outros tipos
+async function carregarPesosMetroVidro() {
+    try {
+        const resp = await fetch('/consultar_peso_metro_vidro');
+        const dados = await resp.json();
+        if (dados.sucesso && dados.pesos) {
+            VIDROS_CONVERSAO_KG_M2.forEach(cod => {
+                const val = parseFloat(dados.pesos[cod]);
+                pesosMetroVidroCache[cod] = !isNaN(val) && val > 0 ? val : 0;
+                const inputEl = document.getElementById(`peso-m2-${cod}`);
+                if (inputEl && pesosMetroVidroCache[cod] > 0) {
+                    inputEl.value = pesosMetroVidroCache[cod].toFixed(2).replace('.', ',');
+                }
+            });
+            calcularPreviewVidroKg();
+        }
+    } catch (e) {
+        console.error('Erro ao carregar pesos por m²:', e);
     }
 }
 
-// 2. Calcula em tempo real o metro quadrado para o VF22
+async function salvarPesosMetroVidro() {
+    const btn = document.getElementById('btn-salvar-peso-m2');
+    const payload = {};
+
+    for (const cod of VIDROS_CONVERSAO_KG_M2) {
+        const inputEl = document.getElementById(`peso-m2-${cod}`);
+        const raw = inputEl ? inputEl.value.trim().replace(',', '.') : '';
+        if (raw) {
+            const num = parseFloat(raw);
+            if (isNaN(num) || num <= 0) {
+                alert(`Informe um peso/m² válido maior que zero para ${cod}.`);
+                if (inputEl) inputEl.focus();
+                return;
+            }
+            payload[cod] = num;
+        }
+    }
+
+    if (Object.keys(payload).length === 0) {
+        alert('Preencha pelo menos um peso por m² antes de salvar.');
+        return;
+    }
+
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Salvando...';
+    }
+
+    try {
+        const resp = await fetch('/salvar_peso_metro_vidro', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pesos: payload })
+        });
+        const res = await resp.json();
+        if (res.sucesso) {
+            Object.entries(payload).forEach(([cod, val]) => {
+                pesosMetroVidroCache[cod] = val;
+            });
+            calcularPreviewVidroKg();
+            alert(res.mensagem);
+        } else {
+            alert('Erro: ' + (res.mensagem || 'Não foi possível salvar os pesos/m².'));
+        }
+    } catch (e) {
+        alert('Erro de comunicação ao salvar peso/m².');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Salvar Peso/m²';
+        }
+    }
+}
+
+function obterFatorPesoM2Vidro(tipo) {
+    const cod = String(tipo || '').trim().toUpperCase();
+    const inputEl = document.getElementById(`peso-m2-${cod}`);
+    if (inputEl && inputEl.value.trim()) {
+        const val = parseFloat(inputEl.value.trim().replace(',', '.'));
+        if (!isNaN(val) && val > 0) return val;
+    }
+    return pesosMetroVidroCache[cod] || 0;
+}
+
+function calcularPreviewVidroKg() {
+    const selectTipo = document.getElementById('perda-tipo');
+    if (!selectTipo) return;
+    const tipo = selectTipo.value.trim().toUpperCase();
+    if (!VIDROS_CONVERSAO_KG_M2.includes(tipo)) return;
+
+    const rawKg = document.getElementById('perda-qtd').value.trim().replace(',', '.');
+    const pesoKg = parseFloat(rawKg) || 0;
+    const fatorM2 = obterFatorPesoM2Vidro(tipo);
+    const m2Calculado = fatorM2 > 0 ? (pesoKg / fatorM2) : 0;
+
+    const elKg = document.getElementById('preview-vidro-kg');
+    const elFator = document.getElementById('preview-vidro-fator');
+    const elM2 = document.getElementById('preview-vidro-m2-calc');
+
+    if (elKg) elKg.textContent = `${pesoKg.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} kg`;
+    if (elFator) elFator.textContent = fatorM2 > 0
+        ? `${fatorM2.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 3 })} kg/m²`
+        : 'Não cadastrado';
+    if (elM2) elM2.textContent = `${m2Calculado.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} m²`;
+}
+
+// Controla a exibição dos campos conforme o tipo de perda selecionado
+function verificarTipoPerda(selectEl) {
+    let tipo = selectEl.value.trim().toUpperCase();
+    let containerVidro = document.getElementById('container-medidas-vidro');
+    let containerPreviewKg = document.getElementById('container-preview-vidro-kg');
+    let grupoQtd = document.getElementById('perda-qtd').closest('div');
+    let labelQtd = document.getElementById('label-perda-qtd');
+
+    if (tipo === 'VF22') {
+        if (containerVidro) containerVidro.style.display = 'flex';
+        if (containerPreviewKg) containerPreviewKg.style.display = 'none';
+        if (grupoQtd) grupoQtd.style.display = 'none';
+    } else if (VIDROS_CONVERSAO_KG_M2.includes(tipo)) {
+        if (containerVidro) containerVidro.style.display = 'none';
+        if (containerPreviewKg) containerPreviewKg.style.display = 'flex';
+        if (grupoQtd) grupoQtd.style.display = 'block';
+        if (labelQtd) labelQtd.textContent = 'Peso (kg):';
+        calcularPreviewVidroKg();
+    } else {
+        if (containerVidro) containerVidro.style.display = 'none';
+        if (containerPreviewKg) containerPreviewKg.style.display = 'none';
+        if (grupoQtd) grupoQtd.style.display = 'block';
+        if (labelQtd) labelQtd.textContent = 'Quantidade:';
+    }
+}
+
+// Calcula em tempo real o metro quadrado para o VF22
 function calcularMetroQuadradoVidro() {
     let m1Str = document.getElementById('vidro-medida1').value.replace(',', '.');
     let m2Str = document.getElementById('vidro-medida2').value.replace(',', '.');
@@ -1424,18 +1595,20 @@ function calcularMetroQuadradoVidro() {
     }
 }
 
-// 3. Adiciona o item à lista temporária (separando o cálculo de m² para VF22 e kg para o resto)
+// Adiciona o item à lista temporária (VF22 em m², VI22/VB22/VC22 convertidos de kg para m² e demais em kg/qtd)
 function adicionarItemPerdaTemp() {
     let data = document.getElementById('perda-data').value;
     let tipo = document.getElementById('perda-tipo').value;
+    let tipoUpper = tipo.trim().toUpperCase();
     let qtd = 0;
+    let detalheExibicao = null;
 
     if (!data) {
         alert('Por favor, informe a data!');
         return;
     }
 
-    if (tipo === 'VF22') {
+    if (tipoUpper === 'VF22') {
         let m1Str = document.getElementById('vidro-medida1').value.replace(',', '.');
         let m2Str = document.getElementById('vidro-medida2').value.replace(',', '.');
         let m1 = parseFloat(m1Str) || 0;
@@ -1446,6 +1619,28 @@ function adicionarItemPerdaTemp() {
             alert('Por favor, informe medidas válidas para calcular o metro quadrado do VF22!');
             return;
         }
+    } else if (VIDROS_CONVERSAO_KG_M2.includes(tipoUpper)) {
+        let rawInput = document.getElementById('perda-qtd').value.trim();
+        if (!rawInput) {
+            alert(`Por favor, informe o peso em kg para ${tipoUpper}!`);
+            return;
+        }
+        let pesoKg = parseFloat(rawInput.replace(',', '.'));
+        if (isNaN(pesoKg) || pesoKg <= 0) {
+            alert('Por favor, informe um peso válido maior que zero!');
+            return;
+        }
+
+        let fatorM2 = obterFatorPesoM2Vidro(tipoUpper);
+        if (fatorM2 <= 0) {
+            alert(`Cadastre e salve o peso por m² (kg/m²) de ${tipoUpper} no quadro acima antes de adicionar!`);
+            let inputPesoM2 = document.getElementById(`peso-m2-${tipoUpper}`);
+            if (inputPesoM2) inputPesoM2.focus();
+            return;
+        }
+
+        qtd = Number((pesoKg / fatorM2).toFixed(3));
+        detalheExibicao = `${pesoKg.toFixed(3).replace('.', ',')} kg → ${qtd.toFixed(3).replace('.', ',')} m²`;
     } else {
         let rawInput = document.getElementById('perda-qtd').value.trim();
         if (!rawInput) {
@@ -1464,30 +1659,55 @@ function adicionarItemPerdaTemp() {
     let perfilCheckbox = document.getElementById('perda-perfil').checked;
     let perfil = perfilCheckbox ? 'Sim' : 'Não';
 
-    listaPerdasTemp.push({ data, tipo, quantidade: qtd, perfil });
+    listaPerdasTemp.push({ data, tipo, quantidade: qtd, perfil, detalhe: detalheExibicao });
     atualizarTabelaLotePerdas();
 
     // Limpa os campos após adicionar
-    if (tipo === 'VF22') {
+    if (tipoUpper === 'VF22') {
         document.getElementById('vidro-medida1').value = '';
         document.getElementById('vidro-medida2').value = '';
         document.getElementById('preview-m2').textContent = '0,000';
     } else {
         document.getElementById('perda-qtd').value = '';
+        calcularPreviewVidroKg();
     }
 }
-    
-    function removerItemPerdaTemp(index) {
-        listaPerdasTemp.splice(index, 1);
-        atualizarTabelaLotePerdas();
+
+function atualizarTabelaLotePerdas() {
+    let tbody = document.querySelector('#tabela-lote-perdas tbody');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+
+    if (listaPerdasTemp.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: #777; padding: 12px;">Nenhum item adicionado ao lote.</td></tr>';
+        return;
     }
 
+    listaPerdasTemp.forEach((item, index) => {
+        let qtdTexto = item.detalhe
+            ? `<strong>${item.detalhe}</strong>`
+            : Number(item.quantidade).toFixed(3).replace('.', ',');
 
+        let tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td style="padding: 8px; border: 1px solid #ddd;">${item.data}</td>
+            <td style="padding: 8px; border: 1px solid #ddd;">${item.tipo}</td>
+            <td style="padding: 8px; border: 1px solid #ddd;">${qtdTexto}</td>
+            <td style="padding: 8px; border: 1px solid #ddd;">${item.perfil}</td>
+            <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">
+                <button onclick="removerItemPerdaTemp(${index})" style="background: #dc3545; color: white; border: none; padding: 4px 8px; border-radius: 3px; cursor: pointer;">Excluir</button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
 
+function removerItemPerdaTemp(index) {
+    listaPerdasTemp.splice(index, 1);
+    atualizarTabelaLotePerdas();
+}
 
-    
 async function salvarLotePerdasServidor(botaoEl) {
-    // Identifica o botão que foi clicado (pode passar 'this' no HTML ou ele procura o botão de salvamento)
     const botao = botaoEl || document.querySelector('.btn-salvar') || document.querySelector('button');
 
     if (listaPerdasTemp.length === 0) {
@@ -1495,7 +1715,6 @@ async function salvarLotePerdasServidor(botaoEl) {
         return;
     }
 
-    // Desativa o botão imediatamente e muda o texto para evitar duplos cliques
     if (botao) {
         botao.disabled = true;
         botao.dataset.originalText = botao.innerText;
@@ -1516,7 +1735,7 @@ async function salvarLotePerdasServidor(botaoEl) {
             alert(resultado.mensagem);
             listaPerdasTemp = [];
             atualizarTabelaLotePerdas();
-            consultarPerdasServidor(); // Atualiza a tabela de consulta
+            consultarPerdasServidor();
         } else {
             alert('Erro: ' + resultado.mensagem);
         }
@@ -1524,7 +1743,6 @@ async function salvarLotePerdasServidor(botaoEl) {
         console.error(err);
         alert('Erro de comunicação com o servidor.');
     } finally {
-        // Reativa o botão e restaura o texto original, independentemente de sucesso ou erro
         if (botao) {
             botao.disabled = false;
             botao.innerText = botao.dataset.originalText || 'Salvar Lista de Perdas';
@@ -1532,7 +1750,6 @@ async function salvarLotePerdasServidor(botaoEl) {
     }
 }
 
-    
 async function consultarPerdasServidor() {
     let inicio = document.getElementById('filtro-perda-inicio').value;
     let fim = document.getElementById('filtro-perda-fim').value;
@@ -1556,8 +1773,6 @@ async function consultarPerdasServidor() {
         if (dados.itens.length === 0) {
             tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: #777; padding: 15px;">Nenhum registo encontrado com os filtros selecionados.</td></tr>';
         } else {
-            // Localize isto dentro da função consultarPerdasServidor()
-            // Localize isto dentro da função consultarPerdasServidor()
             dados.itens.forEach(item => {
                 let qtdNum = parseFloat(String(item.Quantidade).replace(',', '.')) || 0;
             
@@ -1575,7 +1790,6 @@ async function consultarPerdasServidor() {
             });
         }
 
-        // Exibir Totais por Tipo com 3 casas decimais
         let resumoDiv = document.getElementById('resumo-totais-perdas');
         resumoDiv.innerHTML = '';
         for (let [tipoItem, totalQtd] of Object.entries(dados.totais)) {
@@ -1640,6 +1854,9 @@ function mudarAba(aba, btn) {
     } else if (aba === 'kg-m') {
         let painelKgM = document.getElementById('kg-m');
         if (painelKgM) { painelKgM.style.display = 'block'; painelKgM.classList.add('ativo'); }
+        if (typeof carregarPesosMetroVidro === 'function') {
+            carregarPesosMetroVidro();
+        }
         if (typeof consultarPerdasServidor === 'function') {
             consultarPerdasServidor();
         }
