@@ -681,7 +681,7 @@
             </div>            
             <div style="flex: 1; min-width: 120px;">
                 <label for="perda-qtd" style="display: block; margin-bottom: 5px; font-weight: bold;">Quantidade:</label>
-                <input type="text" id="perda-qtd" value="1,200" placeholder="Ex: 1,200" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px;">
+                <input type="text" id="perda-qtd" placeholder="Ex: 1,200" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px;">
             </div>
             
             <div style="display: flex; align-items: center; height: 38px; gap: 8px; min-width: 100px;">
@@ -1469,7 +1469,7 @@ function adicionarItemPerdaTemp() {
         document.getElementById('vidro-medida2').value = '';
         document.getElementById('preview-m2').textContent = '0,000';
     } else {
-        document.getElementById('perda-qtd').value = '1,200';
+        document.getElementById('perda-qtd').value = '';
     }
 }
     
