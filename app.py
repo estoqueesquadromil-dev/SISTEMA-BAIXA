@@ -49,38 +49,6 @@ def _ler_aba_movimentacao_cache(data_mov):
     return linhas
 
 
-@app.route("/verificar_baixa_existente", methods=["POST"])
-def verificar_baixa_existente():
-    data = request.get_json(silent=True) or {}
-    data_mov = (data.get("data") or "").strip()
-    codigo = (data.get("codigo") or "").strip().upper()
-    tipo = (data.get("tipo") or "").strip().upper()
-    qtd_nova = float(data.get("quantidade") or 0)
-
-    if not data_mov or not codigo:
-        return jsonify({"existe": False, "quantidade_existente": 0, "quantidade_total": qtd_nova})
-
-    _, _, sheet_mov = conectar_google_sheets()
-    rows = sheet_mov.get_all_values()
-    qtd_existente = 0.0
-
-    for row in rows[1:]:
-        if len(row) < 6:
-            continue
-        r_data = (row[0] or "").strip()
-        r_codigo = (row[2] or "").strip().upper()
-        r_tipo = (row[4] or "").strip().upper()
-        if r_data == data_mov and r_codigo == codigo and (not tipo or r_tipo == tipo):
-            try:
-                qtd_existente += float(str(row[5]).replace(",", "."))
-            except Exception:
-                pass
-
-    return jsonify({
-        "existe": qtd_existente > 0,
-        "quantidade_existente": qtd_existente,
-        "quantidade_total": qtd_existente + qtd_nova
-    })
 
 
 
@@ -3656,6 +3624,38 @@ def excluir_usuario():
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
 
+@app.route("/verificar_baixa_existente", methods=["POST"])
+def verificar_baixa_existente():
+    data = request.get_json(silent=True) or {}
+    data_mov = (data.get("data") or "").strip()
+    codigo = (data.get("codigo") or "").strip().upper()
+    tipo = (data.get("tipo") or "").strip().upper()
+    qtd_nova = float(data.get("quantidade") or 0)
+
+    if not data_mov or not codigo:
+        return jsonify({"existe": False, "quantidade_existente": 0, "quantidade_total": qtd_nova})
+
+    _, _, sheet_mov = conectar_google_sheets()
+    rows = sheet_mov.get_all_values()
+    qtd_existente = 0.0
+
+    for row in rows[1:]:
+        if len(row) < 6:
+            continue
+        r_data = (row[0] or "").strip()
+        r_codigo = (row[2] or "").strip().upper()
+        r_tipo = (row[4] or "").strip().upper()
+        if r_data == data_mov and r_codigo == codigo and (not tipo or r_tipo == tipo):
+            try:
+                qtd_existente += float(str(row[5]).replace(",", "."))
+            except Exception:
+                pass
+
+    return jsonify({
+        "existe": qtd_existente > 0,
+        "quantidade_existente": qtd_existente,
+        "quantidade_total": qtd_existente + qtd_nova
+    })
 
 
 
