@@ -121,11 +121,11 @@ def buscar_produtos():
 
 @app.route('/salvar_lote', methods=['POST'])
 def salvar_lote():
-    dados = request.json or {}
-    data_lote = dados.get('data')
+    dados = request.get_json(silent=True) or {}
+    data_lote = str(dados.get('data') or '').strip()
     itens = dados.get('itens', [])
 
-    if not data_lote or not itens:
+    if not data_lote or not isinstance(itens, list) or not itens:
         return jsonify({'sucesso': False, 'mensagem': 'Data ou itens não informados!'})
 
     try:
@@ -160,6 +160,12 @@ def salvar_lote():
         linhas_atuais = [] if aba_criada_agora else sheet_mov.get_all_values()
         existentes = _linhas_existentes(linhas_atuais)
 
+        # Descobre a próxima linha disponível para registrar itens novos no mesmo lote
+        ultima_linha_ocupada = len(linhas_atuais) if linhas_atuais else 1
+        if ultima_linha_ocupada < 1:
+            ultima_linha_ocupada = 1
+        proxima_linha = ultima_linha_ocupada + 1
+
         atualizacoes = []
         linhas_para_adicionar = []
         somados = 0
@@ -168,13 +174,13 @@ def salvar_lote():
         for item in itens:
             codigo = str(item.get('CODIGO', '')).strip().upper()
             quantidade = _parse_qtd(item.get('QUANTIDADE', 1))
-            tipo = str(item.get('TIPO', 'Baixa Diaria')).strip()
+            tipo = str(item.get('TIPO', 'Baixa Diaria')).strip() or 'Baixa Diaria'
             modo = str(item.get('MODO_DUPLICIDADE', '')).strip().lower()
 
             chave = (codigo, tipo.lower())
             achado = existentes.get(chave)
 
-            # Soma na mesma linha se o modal pediu "somar" ou se já existe na aba e não pediu "nova"
+            # Soma na mesma linha se já existir (CODIGO, TIPO) e não foi pedido explicitamente "nova"
             if achado and modo != 'nova':
                 total = round(achado['qtd_linha'] + quantidade, 4)
                 achado['qtd_linha'] = total
@@ -199,11 +205,27 @@ def salvar_lote():
             ])
             novos += 1
 
+            # Registra em existentes para que um 2º item do mesmo (CODIGO, TIPO) no mesmo lote some nele
+            coluna_qtd = 4
+            if existentes:
+                primeiro_achado = next(iter(existentes.values()))
+                coluna_qtd = primeiro_achado.get('coluna_qtd', 4)
+
+            existentes[chave] = {
+                'linha': proxima_linha,
+                'coluna_qtd': coluna_qtd,
+                'qtd_linha': float(quantidade)
+            }
+            proxima_linha += 1
+
         if atualizacoes:
             sheet_mov.batch_update(atualizacoes, value_input_option='USER_ENTERED')
 
         if linhas_para_adicionar:
             sheet_mov.append_rows(linhas_para_adicionar, value_input_option='USER_ENTERED')
+
+        if '_CACHE_BAIXAS_DIA' in globals() and isinstance(_CACHE_BAIXAS_DIA, dict):
+            _CACHE_BAIXAS_DIA.pop(data_lote, None)
 
         return jsonify({
             'sucesso': True,
@@ -217,7 +239,6 @@ def salvar_lote():
 
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': f'Erro ao processar: {str(e)}'})
-
 
 
 
@@ -3676,7 +3697,7 @@ def verificar_baixa_existente():
     tipo = str(data.get("tipo") or "").strip().lower()
     qtd_nova = _parse_qtd(data.get("quantidade") or 0)
 
-    if not data_mov or not codigo:
+    if not data_mov or not codigo or not tipo:
         return jsonify({
             "sucesso": True,
             "existe": False,
@@ -3689,9 +3710,10 @@ def verificar_baixa_existente():
     if not gc:
         return jsonify({"sucesso": False, "mensagem": "Erro de conexão com o Google Sheets."}), 500
 
-    planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
     try:
+        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
         sheet_mov = planilha_mov.worksheet(data_mov)
+        linhas = sheet_mov.get_all_values()
     except gspread.exceptions.WorksheetNotFound:
         return jsonify({
             "sucesso": True,
@@ -3700,8 +3722,9 @@ def verificar_baixa_existente():
             "saldo_planilha": 0,
             "saldo_final": qtd_nova
         })
+    except Exception as e:
+        return jsonify({"sucesso": False, "mensagem": f"Erro ao consultar planilha: {e}"}), 500
 
-    linhas = sheet_mov.get_all_values()
     if not linhas or len(linhas) < 2:
         return jsonify({
             "sucesso": True,
@@ -3725,7 +3748,7 @@ def verificar_baixa_existente():
         row = row + [""] * (len(cab) - len(row))
         r_cod = str(row[i_cod]).strip().upper()
         r_tipo = str(row[i_tipo]).strip().lower()
-        if r_cod == codigo and (not tipo or r_tipo == tipo):
+        if r_cod == codigo and r_tipo == tipo:
             ocorrencias += 1
             saldo_planilha += _parse_qtd(row[i_qtd])
 
