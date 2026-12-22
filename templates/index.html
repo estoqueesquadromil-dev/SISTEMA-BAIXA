@@ -270,7 +270,8 @@
                     <option value="Outros">Outros</option>
                 </select>
             </div>
-            <button class="btn-adicionar" onclick="adicionarItemLista()">Adicionar</button>
+            <button type="button" class="btn-adicionar" onclick="aoClicarAdicionarBaixa()">Adicionar</button>
+
         </div>
 
         <h3>Itens na Lista</h3>
@@ -5208,40 +5209,50 @@ async function carregarListaUsuarios() {
 
 
 async function aoClicarAdicionarBaixa() {
-    const dataMov = document.getElementById('data-movimentacao')?.value?.trim();
-    const codigo = document.getElementById('input-codigo')?.value?.trim().toUpperCase();
-    const qtdRaw = document.getElementById('input-quantidade')?.value?.trim().replace(',', '.');
-    const tipo = document.getElementById('select-tipo-baixa')?.value?.trim();
+    const dataMov = document.getElementById('data-lote')?.value?.trim() || '';
+    const codigo = inputCodigo.value.trim().toUpperCase();
+    const qtdRaw = inputQtd.value.trim().replace(',', '.');
     const quantidade = parseFloat(qtdRaw);
+    const tipo = document.getElementById('input-tipo').value;
 
-    if (!dataMov || !codigo || !tipo || isNaN(quantidade) || quantidade <= 0) {
-        alert('Preencha data, código, quantidade válida e tipo de baixa.');
+    if (!codigo) {
+        alert('Informe o código do produto.');
+        inputCodigo.focus();
+        return;
+    }
+    if (isNaN(quantidade) || quantidade <= 0) {
+        alert('Informe uma quantidade válida.');
+        inputQtd.focus();
         return;
     }
 
-    // A) Verifica se já está na lista temporária ("Itens na Lista")
-    const qtdNaLista = (itensBaixaTemp || [])
-        .filter(item => item.data === dataMov && item.codigo === codigo && item.tipo === tipo)
-        .reduce((acc, item) => acc + Number(item.quantidade || 0), 0);
+    // 1. Verifica na lista atual da tela (mesmo código + tipo)
+    const existente = itensSelecionados.find(
+        i => i.CODIGO.toUpperCase() === codigo && i.TIPO === tipo
+    );
+    const qtdNaLista = existente ? Number(existente.QUANTIDADE || 0) : 0;
 
-    // B) Consulta a planilha (aba do dia em MOVIMENTACAO_NOMUS)
-    let infoPlanilha = { existe: false, saldo_planilha: 0, saldo_final: quantidade };
-    try {
-        const resp = await fetch('/verificar_baixa_existente', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ data: dataMov, codigo, tipo, quantidade })
-        });
-        const json = await resp.json();
-        if (json.sucesso) infoPlanilha = json;
-    } catch (e) {
-        console.error('Falha ao verificar duplicidade:', e);
+    // 2. Verifica na planilha do dia
+    let infoPlanilha = { existe: false, ocorrencias: 0, saldo_planilha: 0 };
+    if (dataMov) {
+        try {
+            const resp = await fetch('/verificar_baixa_existente', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ data: dataMov, codigo, tipo, quantidade })
+            });
+            const json = await resp.json();
+            if (json.sucesso) infoPlanilha = json;
+        } catch (err) {
+            console.error('Falha ao verificar duplicidade:', err);
+        }
     }
 
-    const saldoBase = Number(infoPlanilha.saldo_planilha || 0) + qtdNaLista;
-    const saldoFinal = saldoBase + quantidade;
+    const saldoPlanilha = Number(infoPlanilha.saldo_planilha || 0);
+    const saldoBase = saldoPlanilha + qtdNaLista;
+    const saldoFinal = Number((saldoBase + quantidade).toFixed(4));
 
-    if (infoPlanilha.existe || qtdNaLista > 0) {
+    if (existente || infoPlanilha.existe) {
         const confirmou = await abrirModalConfirmacaoDuplicidade({
             codigo,
             dataMov,
@@ -5253,7 +5264,17 @@ async function aoClicarAdicionarBaixa() {
         if (!confirmou) return;
     }
 
-    inserirItemNaListaBaixa({ data: dataMov, codigo, quantidade, tipo, somarNaPlanilha: infoPlanilha.existe });
+    if (existente) {
+        existente.QUANTIDADE = Number((qtdNaLista + quantidade).toFixed(4));
+    } else {
+        itensSelecionados.push({ CODIGO: codigo, QUANTIDADE: quantidade, TIPO: tipo });
+    }
+
+    inputCodigo.value = '';
+    inputQtd.value = '';
+    divResultados.innerHTML = '';
+    atualizarTabela();
+    inputCodigo.focus();
 }
 
 function abrirModalConfirmacaoDuplicidade({ codigo, dataMov, tipo, quantidade, saldoBase, saldoFinal }) {
