@@ -5,6 +5,8 @@ import gspread
 from datetime import datetime, timedelta
 import uuid
 import time
+import unicodedata
+
 
 
 
@@ -119,7 +121,7 @@ def buscar_produtos():
 
 @app.route('/salvar_lote', methods=['POST'])
 def salvar_lote():
-    dados = request.json
+    dados = request.json or {}
     data_lote = dados.get('data')
     itens = dados.get('itens', [])
 
@@ -127,11 +129,12 @@ def salvar_lote():
         return jsonify({'sucesso': False, 'mensagem': 'Data ou itens não informados!'})
 
     try:
+        codigos_validos_upper = {str(c).strip().upper() for c in codigos_validos_set}
         for item in itens:
-            cod_item = str(item.get('CODIGO', '')).strip()
-            if cod_item not in codigos_validos_set:
+            cod_item = str(item.get('CODIGO', '')).strip().upper()
+            if cod_item not in codigos_validos_upper:
                 return jsonify({
-                    'sucesso': False, 
+                    'sucesso': False,
                     'mensagem': f'Bloqueado! O código "{cod_item}" não existe na lista oficial.'
                 })
 
@@ -140,37 +143,78 @@ def salvar_lote():
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'})
 
         planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
-        
+
         import uuid
+        aba_criada_agora = False
         try:
             sheet_mov = planilha_mov.worksheet(data_lote)
         except gspread.exceptions.WorksheetNotFound:
             # Cria a aba com 9 colunas na ordem correta (A até I)
             sheet_mov = planilha_mov.add_worksheet(title=data_lote, rows="1000", cols="9")
-            sheet_mov.append_row(["ID", "Data", "Código", "Quantidade", "Tipo", "Status", "Inventario Feito", "IVE", "Saldo ERP"])
+            sheet_mov.append_row([
+                "ID", "Data", "Código", "Quantidade", "Tipo",
+                "Status", "Inventario Feito", "IVE", "Saldo ERP"
+            ])
+            aba_criada_agora = True
 
+        linhas_atuais = [] if aba_criada_agora else sheet_mov.get_all_values()
+        existentes = _linhas_existentes(linhas_atuais)
+
+        atualizacoes = []
         linhas_para_adicionar = []
+        somados = 0
+        novos = 0
+
         for item in itens:
-            codigo = item.get('CODIGO', '')
-            quantidade = int(item.get('QUANTIDADE', 1))
-            tipo = item.get('TIPO', 'Baixa Diaria')
-            
-            # Todos os itens nascem com o padrão "Não"
+            codigo = str(item.get('CODIGO', '')).strip().upper()
+            quantidade = _parse_qtd(item.get('QUANTIDADE', 1))
+            tipo = str(item.get('TIPO', 'Baixa Diaria')).strip()
+            modo = str(item.get('MODO_DUPLICIDADE', '')).strip().lower()
+
+            chave = (codigo, tipo.lower())
+            achado = existentes.get(chave)
+
+            # Soma na mesma linha se o modal pediu "somar" ou se já existe na aba e não pediu "nova"
+            if achado and modo != 'nova':
+                total = round(achado['qtd_linha'] + quantidade, 4)
+                achado['qtd_linha'] = total
+                valor_sheet = int(total) if float(total).is_integer() else total
+                atualizacoes.append({
+                    'range': gspread.utils.rowcol_to_a1(achado['linha'], achado['coluna_qtd']),
+                    'values': [[valor_sheet]]
+                })
+                somados += 1
+                continue
+
             status = 'Não'
             inventario_feito = 'Não'
             ive_val = 'Não'
             saldo_erp = ''
-            
-            # Gera um ID único curto para esta linha
             row_id = str(uuid.uuid4())[:8]
-            
-            # Insere exatamente os 9 valores nas 9 colunas correspondentes
-            linhas_para_adicionar.append([row_id, data_lote, codigo, quantidade, tipo, status, inventario_feito, ive_val, saldo_erp])
 
-        sheet_mov.append_rows(linhas_para_adicionar)
-        
-        return jsonify({'sucesso': True, 'mensagem': f'Sucesso! Itens guardados na aba do dia {data_lote} em MOVIMENTACAO_NOMUS.'})
-    
+            valor_qtd = int(quantidade) if float(quantidade).is_integer() else quantidade
+            linhas_para_adicionar.append([
+                row_id, data_lote, codigo, valor_qtd, tipo,
+                status, inventario_feito, ive_val, saldo_erp
+            ])
+            novos += 1
+
+        if atualizacoes:
+            sheet_mov.batch_update(atualizacoes, value_input_option='USER_ENTERED')
+
+        if linhas_para_adicionar:
+            sheet_mov.append_rows(linhas_para_adicionar, value_input_option='USER_ENTERED')
+
+        return jsonify({
+            'sucesso': True,
+            'somados': somados,
+            'novos': novos,
+            'mensagem': (
+                f'Sucesso! {novos} novo(s) e {somados} somado(s) '
+                f'na aba {data_lote} em MOVIMENTACAO_NOMUS.'
+            )
+        })
+
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': f'Erro ao processar: {str(e)}'})
 
@@ -3656,6 +3700,42 @@ def verificar_baixa_existente():
         "quantidade_existente": qtd_existente,
         "quantidade_total": qtd_existente + qtd_nova
     })
+
+
+
+def _norm_col(nome):
+    s = unicodedata.normalize("NFKD", str(nome or ""))
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    return s.strip().upper()
+
+def _linhas_existentes(linhas):
+    """Mapeia (CÓDIGO, tipo) -> primeira linha da aba, quantidade somada e status."""
+    achados = {}
+    if not linhas:
+        return achados
+    cab = [_norm_col(c) for c in linhas[0]]
+    i_cod = cab.index("CODIGO") if "CODIGO" in cab else 2
+    i_qtd = cab.index("QUANTIDADE") if "QUANTIDADE" in cab else 3
+    i_tipo = cab.index("TIPO") if "TIPO" in cab else 4
+    i_status = cab.index("STATUS") if "STATUS" in cab else 5
+
+    for num, row in enumerate(linhas[1:], start=2):
+        row = row + [""] * (len(cab) - len(row))
+        chave = (row[i_cod].strip().upper(), row[i_tipo].strip().lower())
+        if not chave[0]:
+            continue
+        qtd_row = _parse_qtd(row[i_qtd])
+        item = achados.setdefault(chave, {
+            "linha": num,
+            "coluna_qtd": i_qtd + 1,
+            "qtd_linha": qtd_row,
+            "total": 0.0,
+            "ja_baixado": False
+        })
+        item["total"] += qtd_row
+        if row[i_status].strip().lower() == "sim":
+            item["ja_baixado"] = True
+    return achados
 
 
 
