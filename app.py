@@ -3578,3 +3578,29 @@ def excluir_usuario():
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
 
+
+
+
+@app.route("/verificar_baixa_existente", methods=["POST"])
+def verificar_baixa_existente():
+    dados = request.get_json(silent=True) or {}
+    data_mov = (dados.get("data") or "").strip()          # ex.: "2026-12-23"
+    codigo = (dados.get("codigo") or "").strip().upper()
+    tipo = (dados.get("tipo") or "").strip()
+    qtd_nova = float(dados.get("quantidade") or 0)
+
+    # 1. Ler a aba do dia em MOVIMENTACAO_NOMUS (ideal: usar seu cache em memória/TTL)
+    # 2. Somar todas as linhas que batem com (codigo, tipo) naquela data
+    saldo_planilha = 0.0  # preencher com a soma encontrada na aba do dia
+    encontrado = False    # True se houver pelo menos 1 linha igual
+
+    saldo_final = round(saldo_planilha + qtd_nova, 4)
+
+    return jsonify({
+        "sucesso": True,
+        "existe": encontrado,
+        "saldo_planilha": saldo_planilha,
+        "quantidade_nova": qtd_nova,
+        "saldo_final": saldo_final
+    })
+
