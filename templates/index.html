@@ -2070,7 +2070,7 @@ async function adicionarItemLista() {
     let qtdRaw = inputQtd.value.trim().replace(',', '.');
     let quantidade = parseFloat(qtdRaw);
     let tipoSelecionado = document.getElementById('input-tipo').value;
-    let dataMov = (document.getElementById('data-movimentacao')?.value || '').trim();
+    let dataMov = (document.getElementById('data-lote')?.value || '').trim();
 
     if (!codigoDigitado) {
         alert('Informe o código do produto.');
@@ -2134,7 +2134,6 @@ async function adicionarItemLista() {
 
     inputCodigo.value = '';
     inputQtd.value = '';
-    produtoSelecionadoTemp = null;
     divResultados.innerHTML = '';
     atualizarTabela();
     inputCodigo.focus();
