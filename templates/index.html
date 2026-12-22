@@ -1650,6 +1650,7 @@ function adicionarItemPerdaTemp() {
     let tipo = document.getElementById('perda-tipo').value;
     let tipoUpper = tipo.trim().toUpperCase();
     let qtd = 0;
+    let pesoKgAdicionado = null;
     let detalheExibicao = null;
 
     if (!data) {
@@ -1662,7 +1663,7 @@ function adicionarItemPerdaTemp() {
         let m2Str = document.getElementById('vidro-medida2').value.replace(',', '.');
         let m1 = parseFloat(m1Str) || 0;
         let m2 = parseFloat(m2Str) || 0;
-        qtd = m1 * m2;
+        qtd = Number((m1 * m2).toFixed(4));
 
         if (qtd <= 0) {
             alert('Por favor, informe medidas válidas para calcular o metro quadrado do VF22!');
@@ -1688,8 +1689,9 @@ function adicionarItemPerdaTemp() {
             return;
         }
 
+        pesoKgAdicionado = Number(pesoKg.toFixed(3));
         qtd = Number((pesoKg / fatorM2).toFixed(3));
-        detalheExibicao = `${pesoKg.toFixed(3).replace('.', ',')} kg → ${qtd.toFixed(3).replace('.', ',')} m²`;
+        detalheExibicao = `${pesoKgAdicionado.toFixed(3).replace('.', ',')} kg → ${qtd.toFixed(3).replace('.', ',')} m²`;
     } else {
         let rawInput = document.getElementById('perda-qtd').value.trim();
         if (!rawInput) {
@@ -1703,12 +1705,60 @@ function adicionarItemPerdaTemp() {
             alert('Por favor, informe uma quantidade válida maior que zero!');
             return;
         }
+        qtd = Number(qtd.toFixed(4));
     }
 
     let perfilCheckbox = document.getElementById('perda-perfil').checked;
     let perfil = perfilCheckbox ? 'Sim' : 'Não';
 
-    listaPerdasTemp.push({ data, tipo, quantidade: qtd, perfil, detalhe: detalheExibicao });
+    // Verifica se já existe o mesmo item na lista temporária (data + tipo + perfil)
+    let existente = listaPerdasTemp.find(item =>
+        item.data === data &&
+        item.tipo.trim().toUpperCase() === tipoUpper &&
+        item.perfil === perfil
+    );
+
+    if (existente) {
+        let msgAtual = existente.detalhe
+            ? `${existente.quantidade.toFixed(3).replace('.', ',')} m² (${existente.detalhe})`
+            : `${existente.quantidade}`;
+        let msgNovo = detalheExibicao
+            ? `${qtd.toFixed(3).replace('.', ',')} m² (${detalheExibicao})`
+            : `${qtd}`;
+
+        let confirmarSoma = confirm(
+            `O item ${tipo} (${data}, Perfil: ${perfil}) já está na lista com ${msgAtual}.\n\nDeseja somar +${msgNovo} nele?`
+        );
+        if (!confirmarSoma) return;
+
+        let precisao = VIDROS_CONVERSAO_KG_M2.includes(tipoUpper) ? 3 : 4;
+        existente.quantidade = Number((existente.quantidade + qtd).toFixed(precisao));
+
+        if (VIDROS_CONVERSAO_KG_M2.includes(tipoUpper)) {
+            let fatorM2 = obterFatorPesoM2Vidro(tipoUpper);
+            let pesoAnterior = existente.pesoKg != null
+                ? existente.pesoKg
+                : (fatorM2 > 0 ? existente.quantidade * fatorM2 - pesoKgAdicionado : 0);
+            let totalKg = Number((Math.max(0, pesoAnterior) + pesoKgAdicionado).toFixed(3));
+            existente.pesoKg = totalKg;
+            existente.detalhe = `${totalKg.toFixed(3).replace('.', ',')} kg → ${existente.quantidade.toFixed(3).replace('.', ',')} m²`;
+        } else if (tipoUpper === 'VF22') {
+            existente.detalhe = `${existente.quantidade.toFixed(3).replace('.', ',')} m²`;
+        }
+    } else {
+        let novoItem = {
+            data,
+            tipo,
+            quantidade: qtd,
+            perfil,
+            detalhe: detalheExibicao
+        };
+        if (pesoKgAdicionado !== null) {
+            novoItem.pesoKg = pesoKgAdicionado;
+        }
+        listaPerdasTemp.push(novoItem);
+    }
+
     atualizarTabelaLotePerdas();
 
     // Limpa os campos após adicionar
