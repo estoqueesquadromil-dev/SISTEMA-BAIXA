@@ -3671,34 +3671,71 @@ def excluir_usuario():
 @app.route("/verificar_baixa_existente", methods=["POST"])
 def verificar_baixa_existente():
     data = request.get_json(silent=True) or {}
-    data_mov = (data.get("data") or "").strip()
-    codigo = (data.get("codigo") or "").strip().upper()
-    tipo = (data.get("tipo") or "").strip().upper()
-    qtd_nova = float(data.get("quantidade") or 0)
+    data_mov = str(data.get("data") or "").strip()
+    codigo = str(data.get("codigo") or "").strip().upper()
+    tipo = str(data.get("tipo") or "").strip().lower()
+    qtd_nova = _parse_qtd(data.get("quantidade") or 0)
 
     if not data_mov or not codigo:
-        return jsonify({"existe": False, "quantidade_existente": 0, "quantidade_total": qtd_nova})
+        return jsonify({
+            "sucesso": True,
+            "existe": False,
+            "ocorrencias": 0,
+            "saldo_planilha": 0,
+            "saldo_final": qtd_nova
+        })
 
-    _, _, sheet_mov = conectar_google_sheets()
-    rows = sheet_mov.get_all_values()
-    qtd_existente = 0.0
+    gc = conectar_google_sheets()
+    if not gc:
+        return jsonify({"sucesso": False, "mensagem": "Erro de conexão com o Google Sheets."}), 500
 
-    for row in rows[1:]:
-        if len(row) < 6:
+    planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+    try:
+        sheet_mov = planilha_mov.worksheet(data_mov)
+    except gspread.exceptions.WorksheetNotFound:
+        return jsonify({
+            "sucesso": True,
+            "existe": False,
+            "ocorrencias": 0,
+            "saldo_planilha": 0,
+            "saldo_final": qtd_nova
+        })
+
+    linhas = sheet_mov.get_all_values()
+    if not linhas or len(linhas) < 2:
+        return jsonify({
+            "sucesso": True,
+            "existe": False,
+            "ocorrencias": 0,
+            "saldo_planilha": 0,
+            "saldo_final": qtd_nova
+        })
+
+    cab = [_norm_col(c) for c in linhas[0]]
+    i_cod = cab.index("CODIGO") if "CODIGO" in cab else 2
+    i_qtd = cab.index("QUANTIDADE") if "QUANTIDADE" in cab else 3
+    i_tipo = cab.index("TIPO") if "TIPO" in cab else 4
+
+    ocorrencias = 0
+    saldo_planilha = 0.0
+
+    for row in linhas[1:]:
+        if not any(row):
             continue
-        r_data = (row[0] or "").strip()
-        r_codigo = (row[2] or "").strip().upper()
-        r_tipo = (row[4] or "").strip().upper()
-        if r_data == data_mov and r_codigo == codigo and (not tipo or r_tipo == tipo):
-            try:
-                qtd_existente += float(str(row[5]).replace(",", "."))
-            except Exception:
-                pass
+        row = row + [""] * (len(cab) - len(row))
+        r_cod = str(row[i_cod]).strip().upper()
+        r_tipo = str(row[i_tipo]).strip().lower()
+        if r_cod == codigo and (not tipo or r_tipo == tipo):
+            ocorrencias += 1
+            saldo_planilha += _parse_qtd(row[i_qtd])
 
+    saldo_planilha = round(saldo_planilha, 4)
     return jsonify({
-        "existe": qtd_existente > 0,
-        "quantidade_existente": qtd_existente,
-        "quantidade_total": qtd_existente + qtd_nova
+        "sucesso": True,
+        "existe": ocorrencias > 0,
+        "ocorrencias": ocorrencias,
+        "saldo_planilha": saldo_planilha,
+        "saldo_final": round(saldo_planilha + qtd_nova, 4)
     })
 
 
