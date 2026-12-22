@@ -2491,7 +2491,7 @@ def salvar_lote_acessorios():
             return jsonify({"sucesso": False, "mensagem": "Data ou itens não informados."}), 400
 
         gc = conectar_google_sheets()
-        planilha = gc.open("acessorios_movimentacao")
+        planilha = gc.open(NOME_PLANILHA_ACESSORIOS)
 
         aba_nova = False
         try:
@@ -2506,8 +2506,32 @@ def salvar_lote_acessorios():
         )
         mapa_valores = carregar_mapa_valores_acessorios(planilha) if tem_baixa_acessorios else {}
 
+        # Mapeia linhas existentes por (CODIGO, TIPO) -> índice da linha (1-based)
+        existentes_map = {}
+        if not aba_nova:
+            linhas_atuais = aba_dia.get_all_values()
+            if linhas_atuais and len(linhas_atuais) >= 2:
+                cab = [str(c).strip().upper() for c in linhas_atuais[0]]
+                idx_cod = cab.index("CÓDIGO") if "CÓDIGO" in cab else (cab.index("CODIGO") if "CODIGO" in cab else 2)
+                idx_qtd = cab.index("QUANTIDADE") if "QUANTIDADE" in cab else 3
+                idx_tipo = cab.index("TIPO") if "TIPO" in cab else 4
+                idx_val = cab.index("VALOR UNITÁRIO") if "VALOR UNITÁRIO" in cab else 6
+
+                for i, linha in enumerate(linhas_atuais[1:], start=2):
+                    cod_ex = str(linha[idx_cod]).strip().upper() if len(linha) > idx_cod else ""
+                    tipo_ex = str(linha[idx_tipo]).strip() if len(linha) > idx_tipo else ""
+                    if cod_ex:
+                        existentes_map[(cod_ex, tipo_ex)] = {
+                            "row": i,
+                            "qtd": _converter_qtd_acessorio(linha[idx_qtd] if len(linha) > idx_qtd else 0),
+                            "valor": str(linha[idx_val]).strip() if len(linha) > idx_val else "",
+                            "col_qtd": idx_qtd + 1,
+                            "col_val": idx_val + 1,
+                        }
+
         codigos_sem_valor = []
         linhas_para_adicionar = []
+        updates_celulas = []
 
         for item in itens:
             codigo = str(item.get("CODIGO", item.get("codigo", ""))).strip().upper()
@@ -2526,8 +2550,34 @@ def salvar_lote_acessorios():
             else:
                 valor_unit = ""
 
-            # Colunas: A=ID, B=Data, C=Código, D=Quantidade, E=Tipo, F=Status, G=Valor Unitário
-            linhas_para_adicionar.append([id_mov, data_str, codigo, quantidade, tipo, status, valor_unit])
+            chave = (codigo, tipo)
+            if chave in existentes_map:
+                info = existentes_map[chave]
+                nova_qtd = info["qtd"] + quantidade
+                info["qtd"] = nova_qtd
+                updates_celulas.append({
+                    "range": gspread.utils.rowcol_to_a1(info["row"], info["col_qtd"]),
+                    "values": [[nova_qtd]],
+                })
+                if tipo == "Baixa Acessórios" and not info["valor"] and valor_unit:
+                    info["valor"] = valor_unit
+                    updates_celulas.append({
+                        "range": gspread.utils.rowcol_to_a1(info["row"], info["col_val"]),
+                        "values": [[valor_unit]],
+                    })
+            else:
+                linhas_para_adicionar.append([id_mov, data_str, codigo, quantidade, tipo, status, valor_unit])
+                # Evita duplicar dentro do próprio lote enviado
+                existentes_map[chave] = {
+                    "row": None,
+                    "qtd": quantidade,
+                    "valor": valor_unit,
+                    "col_qtd": 4,
+                    "col_val": 7,
+                }
+
+        if updates_celulas:
+            aba_dia.batch_update(updates_celulas, value_input_option="USER_ENTERED")
 
         if linhas_para_adicionar:
             if aba_nova:
@@ -2545,11 +2595,13 @@ def salvar_lote_acessorios():
 
         return jsonify({
             "sucesso": True,
-            "mensagem": "Acessórios salvos com sucesso!",
+            "mensagem": "Acessórios salvos e somados com sucesso!",
             "alerta_sem_valor": alerta_sem_valor
         })
     except Exception as e:
         return jsonify({"sucesso": False, "mensagem": str(e)}), 500
+
+
 
 
 @app.route("/preencher_valores_anteriores_acessorios", methods=["POST"])
