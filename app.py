@@ -6,6 +6,102 @@ from datetime import datetime, timedelta
 import uuid
 import time
 
+
+
+
+_CACHE_BAIXAS_DIA = {}
+_TTL_CACHE_BAIXAS = 25  # segundos
+
+
+def _parse_qtd(valor):
+    if valor is None or valor == "":
+        return 0.0
+    s = str(valor).strip().replace(" ", "")
+    if "," in s and "." in s:
+        s = s.replace(".", "").replace(",", ".")
+    else:
+        s = s.replace(",", ".")
+    try:
+        return float(s)
+    except ValueError:
+        return 0.0
+
+
+def _ler_aba_movimentacao_cache(data_mov):
+    agora = time.time()
+    entrada = _CACHE_BAIXAS_DIA.get(data_mov)
+    if entrada and (agora - entrada["ts"]) < _TTL_CACHE_BAIXAS:
+        return entrada["linhas"]
+
+    gc = conectar_google_sheets()
+    if not gc:
+        return None
+
+    planilha = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+    try:
+        aba = planilha.worksheet(data_mov)
+    except Exception:
+        _CACHE_BAIXAS_DIA[data_mov] = {"ts": agora, "linhas": []}
+        return []
+
+    linhas = aba.get_all_values()
+    _CACHE_BAIXAS_DIA[data_mov] = {"ts": agora, "linhas": linhas}
+    return linhas
+
+
+@app.route("/verificar_baixa_existente", methods=["POST"])
+def verificar_baixa_existente():
+    dados = request.get_json(silent=True) or {}
+    data_mov = (dados.get("data") or "").strip()
+    codigo = (dados.get("codigo") or "").strip().upper()
+    tipo = (dados.get("tipo") or "").strip()
+    qtd_nova = _parse_qtd(dados.get("quantidade"))
+
+    if not data_mov or not codigo:
+        return jsonify({"sucesso": False, "mensagem": "Data e código são obrigatórios."}), 400
+
+    try:
+        linhas = _ler_aba_movimentacao_cache(data_mov)
+        if linhas is None:
+            return jsonify({"sucesso": False, "mensagem": "Erro de conexão com o Google Sheets."}), 500
+
+        saldo_planilha = 0.0
+        ocorrencias = 0
+
+        if len(linhas) >= 2:
+            cab = [str(c).strip().upper() for c in linhas[0]]
+            idx_cod = cab.index("CODIGO") if "CODIGO" in cab else 1
+            idx_qtd = cab.index("QUANTIDADE") if "QUANTIDADE" in cab else 2
+            idx_tipo = cab.index("TIPO") if "TIPO" in cab else 4
+
+            tipo_alvo = tipo.lower()
+            for row in linhas[1:]:
+                if not any(row):
+                    continue
+                cod_row = str(row[idx_cod]).strip().upper() if len(row) > idx_cod else ""
+                tipo_row = str(row[idx_tipo]).strip().lower() if len(row) > idx_tipo else ""
+                if cod_row == codigo and (not tipo_alvo or tipo_row == tipo_alvo):
+                    qtd_row = _parse_qtd(row[idx_qtd] if len(row) > idx_qtd else 0)
+                    saldo_planilha += qtd_row
+                    ocorrencias += 1
+
+        saldo_planilha = round(saldo_planilha, 4)
+        saldo_final = round(saldo_planilha + qtd_nova, 4)
+
+        return jsonify({
+            "sucesso": True,
+            "existe": ocorrencias > 0,
+            "ocorrencias": ocorrencias,
+            "saldo_planilha": saldo_planilha,
+            "quantidade_nova": qtd_nova,
+            "saldo_final": saldo_final,
+        })
+    except Exception as e:
+        return jsonify({"sucesso": False, "mensagem": f"Erro ao verificar baixa: {str(e)}"}), 500
+
+
+
+
 NOME_ABA_USUARIOS = 'usuario'
 app = Flask(__name__)
 
@@ -3580,27 +3676,4 @@ def excluir_usuario():
 
 
 
-
-@app.route("/verificar_baixa_existente", methods=["POST"])
-def verificar_baixa_existente():
-    dados = request.get_json(silent=True) or {}
-    data_mov = (dados.get("data") or "").strip()          # ex.: "2026-12-23"
-    codigo = (dados.get("codigo") or "").strip().upper()
-    tipo = (dados.get("tipo") or "").strip()
-    qtd_nova = float(dados.get("quantidade") or 0)
-
-    # 1. Ler a aba do dia em MOVIMENTACAO_NOMUS (ideal: usar seu cache em memória/TTL)
-    # 2. Somar todas as linhas que batem com (codigo, tipo) naquela data
-    saldo_planilha = 0.0  # preencher com a soma encontrada na aba do dia
-    encontrado = False    # True se houver pelo menos 1 linha igual
-
-    saldo_final = round(saldo_planilha + qtd_nova, 4)
-
-    return jsonify({
-        "sucesso": True,
-        "existe": encontrado,
-        "saldo_planilha": saldo_planilha,
-        "quantidade_nova": qtd_nova,
-        "saldo_final": saldo_final
-    })
 
