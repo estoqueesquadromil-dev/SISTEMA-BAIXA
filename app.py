@@ -437,7 +437,7 @@ def consultar_movimentacao():
 
 @app.route('/excluir_movimentacao', methods=['POST'])
 def excluir_movimentacao():
-    dados = request.json
+    dados = request.get_json(force=True, silent=True) or {}
     data_mov = dados.get('data')
     row_id = str(dados.get('id', '')).strip()
 
@@ -482,7 +482,7 @@ def excluir_movimentacao():
 
 @app.route('/editar_movimentacao', methods=['POST'])
 def editar_movimentacao():
-    dados = request.json
+    dados = request.get_json(force=True, silent=True) or {}
     data_mov = dados.get('data')
     row_id = str(dados.get('id', '')).strip()
     nova_quantidade = dados.get('quantidade')
@@ -2721,7 +2721,7 @@ def consultar_etiquetas():
 @app.route('/salvar_etiquetas', methods=['POST'])
 def salvar_etiquetas():
     try:
-        data = request.json
+        data = request.get_json(force=True, silent=True) or {}
         novos_itens = data.get('itens', [])
         
         gc = conectar_google_sheets()
@@ -2752,7 +2752,7 @@ def salvar_etiquetas():
 @app.route('/excluir_etiqueta', methods=['POST'])
 def excluir_etiqueta():
     try:
-        data = request.json
+        data = request.get_json(force=True, silent=True) or {}
         id_alvo = str(data.get('id'))
         
         gc = conectar_google_sheets()
@@ -3109,7 +3109,7 @@ def consultar_acessorios():
 @app.route('/excluir_acessorio', methods=['POST'])
 def excluir_acessorio():
     try:
-        dados = request.json
+        dados = request.get_json(force=True, silent=True) or {}
         data_mov = dados.get('data')
         id_alvo = str(dados.get('id', '')).strip()
 
@@ -3135,7 +3135,7 @@ def excluir_acessorio():
 @app.route('/editar_acessorio', methods=['POST'])
 def editar_acessorio():
     try:
-        dados = request.json
+        dados = request.get_json(force=True, silent=True) or {}
         data_mov = dados.get('data')
         id_alvo = str(dados.get('id', '')).strip()
         nova_quantidade = dados.get('quantidade')
@@ -3215,7 +3215,7 @@ def buscar_produtos_recebimento():
 
 @app.route('/salvar_recebimento', methods=['POST'])
 def salvar_recebimento():
-    dados = request.json
+    dados = request.get_json(force=True, silent=True) or {}
     data_lote = dados.get('data')
     tipo_mov = dados.get('tipo_mov') # 'entrada_nomus' ou 'produtos_recebidos'
     codigo = str(dados.get('codigo', '')).strip().upper()
@@ -3395,7 +3395,7 @@ def consultar_recebimento():
 @app.route('/excluir_recebimento', methods=['POST'])
 def excluir_recebimento():
     try:
-        dados = request.json
+        dados = request.get_json(force=True, silent=True) or {}
         aba = dados.get('aba')
         id_alvo = str(dados.get('id')).strip()
         
@@ -3415,7 +3415,7 @@ def excluir_recebimento():
 @app.route('/editar_recebimento', methods=['POST'])
 def editar_recebimento():
     try:
-        dados = request.json
+        dados = request.get_json(force=True, silent=True) or {}
         aba = dados.get('aba')
         id_alvo = str(dados.get('id')).strip()
         nova_qtd = float(str(dados.get('quantidade')).replace(',', '.'))
