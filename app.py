@@ -3957,6 +3957,29 @@ def buscar_valor_unitario_acessorio(planilha, codigo):
         pass
     return ""
 
+_CACHE_USUARIOS = {"linhas": None, "ts": 0.0}
+_TTL_CACHE_USUARIOS = 120  # 2 minutos
+
+
+def _ler_usuarios_cache(planilha_mov):
+    agora = time.time()
+    if _CACHE_USUARIOS["linhas"] is not None and (agora - _CACHE_USUARIOS["ts"]) < _TTL_CACHE_USUARIOS:
+        return _CACHE_USUARIOS["linhas"], None
+
+    aba_user = _obter_ou_criar_aba_usuario(planilha_mov)
+    linhas, erro = _executar_sheets_seguro(
+        lambda: aba_user.get_all_values(),
+        tentativas=2,
+        fallback=None,
+    )
+    if erro or linhas is None:
+        if _CACHE_USUARIOS["linhas"] is not None:
+            return _CACHE_USUARIOS["linhas"], None
+        return None, erro or "Limite temporário do Google Sheets (429)."
+
+    _CACHE_USUARIOS["linhas"] = linhas
+    _CACHE_USUARIOS["ts"] = agora
+    return linhas, None
 
 
 
@@ -3992,8 +4015,12 @@ def login_usuario():
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
         planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
-        aba_user = _obter_ou_criar_aba_usuario(planilha_mov)
-        linhas = aba_user.get_all_values()
+        linhas, erro = _ler_usuarios_cache(planilha_mov)
+        if erro or not linhas:
+            msg = 'Limite de leitura do Google Sheets atingido (429). Aguarde ~1 min e tente novamente.'
+            if erro and '429' not in str(erro):
+                msg = f'Erro ao realizar login: {erro}'
+            return jsonify({'sucesso': False, 'mensagem': msg}), 429 if '429' in msg else 500
 
         if len(linhas) < 2:
             return jsonify({'sucesso': False, 'mensagem': 'Nenhum usuário cadastrado.'}), 401
@@ -4020,6 +4047,11 @@ def login_usuario():
 
         return jsonify({'sucesso': False, 'mensagem': 'Usuário ou senha inválidos.'}), 401
     except Exception as e:
+        if '429' in str(e):
+            return jsonify({
+                'sucesso': False,
+                'mensagem': 'Limite de leitura do Google Sheets atingido (429). Aguarde ~1 min e tente novamente.'
+            }), 429
         return jsonify({'sucesso': False, 'mensagem': f'Erro ao realizar login: {str(e)}'}), 500
 
 
@@ -4090,6 +4122,8 @@ def cadastrar_usuario():
 
         novo_id = str(uuid.uuid4())[:8]
         aba_user.append_row([novo_id, usuario_novo, senha_nova, nome_novo], value_input_option='RAW')
+        _CACHE_USUARIOS["ts"] = 0.0
+        _CACHE_USUARIOS["linhas"] = None
 
         return jsonify({'sucesso': True, 'mensagem': f'Usuário "{usuario_novo}" cadastrado na aba usuario!'})
     except Exception as e:
@@ -4122,6 +4156,9 @@ def excluir_usuario():
             u_id = str(row[idx_id]).strip() if len(row) > idx_id else ""
             if u_id == id_alvo:
                 aba_user.delete_rows(idx)
+                _CACHE_USUARIOS["ts"] = 0.0
+                _CACHE_USUARIOS["linhas"] = None
+                
                 return jsonify({'sucesso': True, 'mensagem': 'Usuário excluído com sucesso!'})
 
         return jsonify({'sucesso': False, 'mensagem': 'Usuário não encontrado.'}), 404
