@@ -1461,6 +1461,299 @@ def excluir_perda():
 
 
 
+
+# ==========================================
+# MÓDULO DE OUTRAS PERDAS
+# ==========================================
+NOME_PLANILHA_OUTRAS_PERDAS = 'Outras Perdas'
+NOME_ABA_OUTRAS_PERDAS = 'Todas_Perdas'
+
+TIPOS_OUTRAS_PERDAS = [
+    'Folha',
+    'Madeira',
+    'Produto Acabado',
+    'Temperado',
+    'Tinta',
+    'Embalagem',
+    'Outros',
+]
+
+_CACHE_OUTRAS_PERDAS = {'timestamp': 0.0, 'linhas': None}
+_TTL_OUTRAS_PERDAS = 20  # segundos
+
+
+def _normalizar_tipo_outra_perda(tipo_raw):
+    texto = ' '.join(str(tipo_raw or '').strip().lower().split())
+    mapa = {t.lower(): t for t in TIPOS_OUTRAS_PERDAS}
+    if texto in mapa:
+        return mapa[texto]
+    if texto:
+        return ' '.join(p.capitalize() for p in texto.split(' '))
+    return 'Outros'
+
+
+def _obter_aba_outras_perdas(criar_se_nao_existir=True):
+    gc = conectar_google_sheets()
+    if not gc:
+        return None, 'Erro de conexão com o Google Sheets.'
+
+    planilha = gc.open(NOME_PLANILHA_OUTRAS_PERDAS)
+    try:
+        aba = planilha.worksheet(NOME_ABA_OUTRAS_PERDAS)
+    except gspread.exceptions.WorksheetNotFound:
+        if not criar_se_nao_existir:
+            return None, f'Aba {NOME_ABA_OUTRAS_PERDAS} não encontrada.'
+        aba = planilha.add_worksheet(title=NOME_ABA_OUTRAS_PERDAS, rows='2000', cols='7')
+        aba.append_row([
+            'ID', 'Data', 'Tipo de Perda', 'Quantidade',
+            'Status', 'Usuário/Registro', 'Qtd_Sistema'
+        ])
+
+    return aba, None
+
+
+def _ler_outras_perdas_cache(forcar_atualizacao=False):
+    agora = time.time()
+    if (
+        not forcar_atualizacao
+        and _CACHE_OUTRAS_PERDAS['linhas'] is not None
+        and (agora - _CACHE_OUTRAS_PERDAS['timestamp']) < _TTL_OUTRAS_PERDAS
+    ):
+        return _CACHE_OUTRAS_PERDAS['linhas'], None
+
+    aba, erro = _obter_aba_outras_perdas(criar_se_nao_existir=False)
+    if erro:
+        if 'não encontrada' in erro.lower():
+            return [], None
+        return None, erro
+
+    linhas = aba.get_all_values()
+    _CACHE_OUTRAS_PERDAS['timestamp'] = agora
+    _CACHE_OUTRAS_PERDAS['linhas'] = linhas
+    return linhas, None
+
+
+@app.route('/salvar_lote_outras_perdas', methods=['POST'])
+def salvar_lote_outras_perdas():
+    dados = request.get_json(force=True, silent=True) or {}
+    data_lancamento = str(dados.get('data') or '').strip()
+    itens = dados.get('itens') or []
+    usuario_logado = str(dados.get('usuario') or 'Sistema').strip() or 'Sistema'
+
+    if not data_lancamento or not itens:
+        return jsonify({'sucesso': False, 'mensagem': 'Data ou itens não informados!'}), 400
+
+    try:
+        datetime.strptime(data_lancamento, '%Y-%m-%d')
+        aba, erro = _obter_aba_outras_perdas(criar_se_nao_existir=True)
+        if erro:
+            return jsonify({'sucesso': False, 'mensagem': erro}), 500
+
+        linhas_atuais = aba.get_all_values()
+        if not linhas_atuais:
+            aba.append_row([
+                'ID', 'Data', 'Tipo de Perda', 'Quantidade',
+                'Status', 'Usuário/Registro', 'Qtd_Sistema'
+            ])
+
+        linhas_para_adicionar = []
+        for item in itens:
+            tipo_normalizado = _normalizar_tipo_outra_perda(item.get('tipo', 'Outros'))
+            val_float = _parse_qtd(item.get('quantidade', 0))
+            if val_float <= 0:
+                continue
+
+            row_id = str(uuid.uuid4())[:8]
+            status_inicial = str(item.get('status') or 'Não').strip()
+            if status_inicial.lower() not in ('sim', 'não', 'nao'):
+                status_inicial = 'Não'
+            if status_inicial.lower() == 'nao':
+                status_inicial = 'Não'
+
+            qtd_sheet = int(val_float) if float(val_float).is_integer() else round(val_float, 3)
+            qtd_sistema = f"'{val_float:.3f}".replace('.', ',')
+
+            linhas_para_adicionar.append([
+                row_id,
+                data_lancamento,
+                tipo_normalizado,
+                qtd_sheet,
+                status_inicial,
+                usuario_logado,
+                qtd_sistema,
+            ])
+
+        if not linhas_para_adicionar:
+            return jsonify({'sucesso': False, 'mensagem': 'Nenhuma quantidade válida para salvar.'}), 400
+
+        aba.append_rows(linhas_para_adicionar, value_input_option='USER_ENTERED')
+        _CACHE_OUTRAS_PERDAS['timestamp'] = 0.0
+        _CACHE_OUTRAS_PERDAS['linhas'] = None
+
+        return jsonify({
+            'sucesso': True,
+            'mensagem': f'{len(linhas_para_adicionar)} registro(s) salvo(s) em Outras Perdas ({NOME_ABA_OUTRAS_PERDAS})!'
+        })
+    except Exception as e:
+        return jsonify({'sucesso': False, 'mensagem': f'Erro ao salvar outras perdas: {str(e)}'}), 500
+
+
+@app.route('/consultar_outras_perdas', methods=['GET'])
+def consultar_outras_perdas():
+    data_inicio = request.args.get('inicio', '').strip()
+    data_fim = request.args.get('fim', '').strip()
+    tipo_filtro = _normalizar_tipo_outra_perda(request.args.get('tipo', '')) if request.args.get('tipo', '').strip() else ''
+    status_filtro = request.args.get('status', '').strip()
+    forcar = request.args.get('refresh', '').strip() == '1'
+
+    try:
+        linhas, erro = _ler_outras_perdas_cache(forcar_atualizacao=forcar)
+        if erro:
+            return jsonify({'sucesso': False, 'mensagem': erro}), 500
+        if not linhas or len(linhas) < 2:
+            return jsonify({'sucesso': True, 'itens': [], 'totais': {}})
+
+        cab = [_norm_col(c) for c in linhas[0]]
+        idx_id = cab.index('ID') if 'ID' in cab else 0
+        idx_data = cab.index('DATA') if 'DATA' in cab else 1
+        idx_tipo = next((i for i, c in enumerate(cab) if 'TIPO' in c), 2)
+        idx_qtd = cab.index('QUANTIDADE') if 'QUANTIDADE' in cab else 3
+        idx_status = cab.index('STATUS') if 'STATUS' in cab else 4
+        idx_qtd_sis = cab.index('QTD_SISTEMA') if 'QTD_SISTEMA' in cab else 6
+
+        itens = []
+        for row in linhas[1:]:
+            if not any(row):
+                continue
+            row_ext = row + [''] * (max(7, len(cab)) - len(row))
+
+            d = str(row_ext[idx_data]).strip()
+            t = _normalizar_tipo_outra_perda(row_ext[idx_tipo])
+            raw_qtd = row_ext[idx_qtd_sis] or row_ext[idx_qtd]
+            q = _parse_qtd(str(raw_qtd).replace("'", ''))
+            st = str(row_ext[idx_status]).strip() or 'Não'
+            if st.lower() == 'nao':
+                st = 'Não'
+
+            if data_inicio and d < data_inicio:
+                continue
+            if data_fim and d > data_fim:
+                continue
+            if tipo_filtro and t.lower() != tipo_filtro.lower():
+                continue
+            if status_filtro and st.lower() != status_filtro.lower():
+                continue
+
+            itens.append({
+                'ID': str(row_ext[idx_id]).strip(),
+                'Data': d,
+                'Tipo': t,
+                'Quantidade': q,
+                'Status': st,
+            })
+
+        totais = {}
+        for item in itens:
+            totais[item['Tipo']] = round(totais.get(item['Tipo'], 0.0) + item['Quantidade'], 3)
+
+        return jsonify({'sucesso': True, 'itens': itens, 'totais': totais})
+    except Exception as e:
+        return jsonify({'sucesso': False, 'mensagem': f'Erro ao consultar outras perdas: {str(e)}'}), 500
+
+
+@app.route('/atualizar_status_outras_perdas_lote', methods=['POST'])
+def atualizar_status_outras_perdas_lote():
+    dados = request.get_json(force=True, silent=True) or {}
+    ids_selecionados = [str(i).strip() for i in (dados.get('ids') or []) if str(i).strip()]
+    novo_status = str(dados.get('status') or '').strip()
+
+    if novo_status.lower() in ('sim', 's', 'true', '1'):
+        novo_status = 'Sim'
+    elif novo_status.lower() in ('não', 'nao', 'n', 'false', '0'):
+        novo_status = 'Não'
+    else:
+        return jsonify({'sucesso': False, 'mensagem': 'Status inválido. Use Sim ou Não.'}), 400
+
+    if not ids_selecionados:
+        return jsonify({'sucesso': False, 'mensagem': 'Nenhum item marcado.'}), 400
+
+    try:
+        aba, erro = _obter_aba_outras_perdas(criar_se_nao_existir=False)
+        if erro:
+            return jsonify({'sucesso': False, 'mensagem': erro}), 404
+
+        linhas = aba.get_all_values()
+        if not linhas or len(linhas) < 2:
+            return jsonify({'sucesso': False, 'mensagem': 'Planilha vazia.'}), 404
+
+        cab = [_norm_col(c) for c in linhas[0]]
+        idx_id = cab.index('ID') if 'ID' in cab else 0
+        idx_status = cab.index('STATUS') if 'STATUS' in cab else 4
+
+        ids_set = set(ids_selecionados)
+        atualizacoes = []
+        contador = 0
+
+        for idx_linha, row in enumerate(linhas[1:], start=2):
+            row_id = str(row[idx_id]).strip() if len(row) > idx_id else ''
+            if row_id in ids_set:
+                col_a1 = gspread.utils.rowcol_to_a1(idx_linha, idx_status + 1)
+                atualizacoes.append({'range': col_a1, 'values': [[novo_status]]})
+                contador += 1
+
+        if atualizacoes:
+            aba.batch_update(atualizacoes, value_input_option='USER_ENTERED')
+
+        _CACHE_OUTRAS_PERDAS['timestamp'] = 0.0
+        _CACHE_OUTRAS_PERDAS['linhas'] = None
+
+        return jsonify({
+            'sucesso': True,
+            'atualizados': contador,
+            'mensagem': f'Status "{novo_status}" salvo em {contador} registro(s) em 1 lote!'
+        })
+    except Exception as e:
+        return jsonify({'sucesso': False, 'mensagem': f'Erro ao atualizar status em lote: {str(e)}'}), 500
+
+
+@app.route('/excluir_outra_perda', methods=['POST'])
+def excluir_outra_perda():
+    dados = request.get_json(force=True, silent=True) or {}
+    id_item = str(dados.get('id') or '').strip()
+    if not id_item:
+        return jsonify({'sucesso': False, 'mensagem': 'ID não informado.'}), 400
+
+    try:
+        aba, erro = _obter_aba_outras_perdas(criar_se_nao_existir=False)
+        if erro:
+            return jsonify({'sucesso': False, 'mensagem': erro}), 404
+
+        linhas = aba.get_all_values()
+        if not linhas or len(linhas) < 2:
+            return jsonify({'sucesso': False, 'mensagem': 'Registro não encontrado.'}), 404
+
+        cab = [_norm_col(c) for c in linhas[0]]
+        idx_id = cab.index('ID') if 'ID' in cab else 0
+
+        for idx_linha, row in enumerate(linhas[1:], start=2):
+            val_id = str(row[idx_id]).strip() if len(row) > idx_id else ''
+            if val_id == id_item:
+                aba.delete_rows(idx_linha)
+                _CACHE_OUTRAS_PERDAS['timestamp'] = 0.0
+                _CACHE_OUTRAS_PERDAS['linhas'] = None
+                return jsonify({'sucesso': True, 'mensagem': 'Registro excluído com sucesso!'})
+
+        return jsonify({'sucesso': False, 'mensagem': 'Registro não encontrado.'}), 404
+    except Exception as e:
+        return jsonify({'sucesso': False, 'mensagem': f'Erro ao excluir: {str(e)}'}), 500
+
+
+
+
+
+
+
+
 # ==========================================
 # ROTAS DO SISTEMA DE LIXEIRA E ORDENS CRIADAS
 # ==========================================
