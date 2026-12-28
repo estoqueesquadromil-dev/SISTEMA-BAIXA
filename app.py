@@ -132,19 +132,26 @@ carregar_base_produtos()
 def index():
     return render_template('index.html')
 
-@app.route('/buscar_produtos', methods=['GET'])
+@app.route("/buscar_produtos")
 def buscar_produtos():
-    termo = request.args.get('termo', '').lower().strip()
+    termo = (request.args.get("termo") or "").strip().lower()
+    if not produtos_cache:
+        try:
+            carregar_base_produtos()
+        except Exception:
+            app.logger.exception("Falha ao recarregar base de produtos")
+            return jsonify({"erro": "falha_base_produtos", "itens": []}), 500
+
     if not termo:
-        return jsonify([])
-    
-    resultados = []
-    for p in produtos_cache:
-        if termo in p['codigo'].lower() or termo in p['descricao'].lower():
-            resultados.append(p)
-            if len(resultados) >= 15:
-                break
-    return jsonify(resultados)
+        return jsonify(produtos_cache[:30])
+
+    resultados = [
+        p for p in produtos_cache
+        if termo in str(p.get("codigo", "")).lower()
+        or termo in str(p.get("descricao", "")).lower()
+    ]
+    return jsonify(resultados[:30])
+
 
 @app.route('/salvar_lote', methods=['POST'])
 def salvar_lote():
