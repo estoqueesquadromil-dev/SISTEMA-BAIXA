@@ -1,11 +1,12 @@
 import os
-from flask import Flask, render_template, request, jsonify, Response
+from flask import Flask, render_template, request, jsonify, Response, redirect, url_for, flash
 import pandas as pd
 import gspread
 from datetime import datetime, timedelta
 import uuid
 import time
 import unicodedata
+
 
 
 
@@ -39,7 +40,7 @@ def _ler_aba_movimentacao_cache(data_mov):
     if not gc:
         return None
 
-    planilha = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+    planilha = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
     try:
         aba = planilha.worksheet(data_mov)
     except Exception:
@@ -107,7 +108,7 @@ def carregar_base_produtos():
         if not gc:
             return
         
-        planilha = gc.open(NOME_PLANILHA_PRODUTOS)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_PRODUTOS)
         sheet = planilha.sheet1
         dados = sheet.get_all_records()
         df = pd.DataFrame(dados)
@@ -168,7 +169,7 @@ def salvar_lote():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'})
 
-        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
 
         import uuid
         aba_criada_agora = False
@@ -286,7 +287,7 @@ def atualizar_status_lote_por_id():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
             
-        planilha = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         
         try:
             aba = planilha.worksheet(data_consulta)
@@ -350,7 +351,7 @@ def consultar_movimentacao():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         todas_abas = planilha_mov.worksheets()
         lista_itens = []
 
@@ -448,7 +449,7 @@ def excluir_movimentacao():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'})
 
-        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         sheet_mov = planilha_mov.worksheet(data_mov)
         
         linhas = sheet_mov.get_all_values()
@@ -494,7 +495,7 @@ def editar_movimentacao():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'})
 
-        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         sheet_mov = planilha_mov.worksheet(data_mov)
         
         linhas = sheet_mov.get_all_values()
@@ -546,7 +547,7 @@ def consultar_inventario_periodo():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'})
 
-        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         todos_itens = []
         todas_abas = planilha_mov.worksheets()
         
@@ -688,7 +689,7 @@ def atualizar_inventario():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = NOME_PLANILHA_MOVIMENTACAO)
         sheet_mov = planilha_mov.worksheet(aba)
         
         cabecalho = [str(col).upper().strip() for col in sheet_mov.row_values(1)]
@@ -734,7 +735,7 @@ def exportar_excel_inventario():
         if not gc:
             return "Erro de conexão com o Google Sheets.", 500
 
-        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = NOME_PLANILHA_MOVIMENTACAO)
         
         delta = timedelta(days=1)
         datas_para_consultar = []
@@ -857,7 +858,7 @@ def buscar_dados_ordens():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
         
-        planilha = gc.open(PLANILHA_CRIAR_ORDENS)
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
         # Abre especificamente a aba "dados" conforme solicitado
         try:
             aba = planilha.worksheet("dados")
@@ -883,7 +884,7 @@ def salvar_ordem_producao():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
             
-        planilha = gc.open(PLANILHA_CRIAR_ORDENS)
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
         
         import uuid
         try:
@@ -940,7 +941,7 @@ def listar_ordens_criadas():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha_ordens = gc.open(PLANILHA_CRIAR_ORDENS)
+        planilha_ordens = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
         todas_abas = planilha_ordens.worksheets()
         lista_ordens = []
 
@@ -1027,7 +1028,7 @@ def alternar_status_ordem():
         feito_val = dados.get('feito', False)
         
         gc = conectar_google_sheets()
-        planilha = gc.open(PLANILHA_CRIAR_ORDENS)
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
         
         for aba in planilha.worksheets():
             if aba.title.upper() in ["LIXEIRA", "DADOS"]:
@@ -1076,7 +1077,7 @@ def atualizar_status_lote_ordens_por_id():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
             
-        planilha = gc.open(PLANILHA_CRIAR_ORDENS)
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
         
         try:
             aba = planilha.worksheet(data_consulta)
@@ -1141,7 +1142,7 @@ def excluir_ordem_criada():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
             
-        planilha = gc.open(PLANILHA_CRIAR_ORDENS)
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
         aba = planilha.worksheet(nome_aba)
         
         # Como agora listamos linha a linha, removemos especificamente a linha exata apontada pelo ID
@@ -1170,7 +1171,7 @@ def exportar_excel_ordens():
         if not gc:
             return "Erro de conexão com o Google Sheets", 500
             
-        planilha = gc.open(PLANILHA_CRIAR_ORDENS)
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
         todas_abas = planilha.worksheets()
         
         dados_excel = []
@@ -1251,7 +1252,7 @@ def consultar_peso_metro_vidro():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha = gc.open(NOME_PLANILHA_PERDAS)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_PERDAS)
         aba = _obter_ou_criar_aba_peso_m2(planilha)
         linhas = aba.get_all_values()
 
@@ -1284,7 +1285,7 @@ def salvar_peso_metro_vidro():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha = gc.open(NOME_PLANILHA_PERDAS)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_PERDAS)
         aba = _obter_ou_criar_aba_peso_m2(planilha)
         linhas = aba.get_all_values()
 
@@ -1346,7 +1347,7 @@ def salvar_lote_perdas():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha_perdas = gc.open(NOME_PLANILHA_PERDAS)
+        planilha_perdas = abrir_planilha_cache(NOME_PLANILHA_PERDAS)
 
         try:
             sheet_total = planilha_perdas.worksheet(nome_aba_total)
@@ -1387,7 +1388,7 @@ def consultar_perdas():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha_perdas = gc.open(NOME_PLANILHA_PERDAS)
+        planilha_perdas = abrir_planilha_cache(NOME_PLANILHA_PERDAS)
         try:
             aba = planilha_perdas.worksheet('perdas_total')
         except gspread.exceptions.WorksheetNotFound:
@@ -1456,7 +1457,7 @@ def excluir_perda():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha = gc.open(NOME_PLANILHA_PERDAS)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_PERDAS)
         try:
             aba = planilha.worksheet('perdas_total')
         except gspread.exceptions.WorksheetNotFound:
@@ -1508,7 +1509,7 @@ _CACHE_OUTRAS_PERDAS = {'timestamp': 0.0, 'linhas': None}
 _TTL_OUTRAS_PERDAS = 90  # segundos em cache de leitura
 
 _ABA_OUTRAS_PERDAS_CACHE = {'worksheet': None, 'ts': 0.0}
-_TTL_ABA_OUTRAS_PERDAS = 600  # 10 min para evitar gc.open() repetido
+_TTL_ABA_OUTRAS_PERDAS = 600  # 10 min para evitar abrir_planilha_cache() repetido
 
 
 def _executar_sheets_com_retry(func, tentativas=4):
@@ -1520,6 +1521,20 @@ def _executar_sheets_com_retry(func, tentativas=4):
                 time.sleep((2 ** i) + random.uniform(0.3, 0.9))
                 continue
             raise
+
+
+def _executar_sheets_seguro(func, tentativas=2, fallback=None):
+    try:
+        return _executar_sheets_com_retry(func, tentativas=tentativas), None
+    except gspread.exceptions.APIError as e:
+        if _is_429(e):
+            return fallback, 'Limite de requisições do Google Sheets atingido (429).'
+        return fallback, str(e)
+    except Exception as e:
+        return fallback, str(e)
+
+
+
 
 
 def _normalizar_tipo_outra_perda(tipo_raw):
@@ -1547,7 +1562,7 @@ def _obter_aba_outras_perdas(criar_se_nao_existir=True):
         return None, 'Erro de conexão com o Google Sheets.'
 
     try:
-        planilha = _executar_sheets_com_retry(lambda: gc.open(NOME_PLANILHA_OUTRAS_PERDAS))
+        planilha = _executar_sheets_com_retry(lambda: abrir_planilha_cache(NOME_PLANILHA_OUTRAS_PERDAS))
         try:
             aba = _executar_sheets_com_retry(lambda: planilha.worksheet(NOME_ABA_OUTRAS_PERDAS))
         except gspread.exceptions.WorksheetNotFound:
@@ -1844,7 +1859,7 @@ def mover_para_lixeira():
         id_ordem = str(dados.get('id', '')).strip()
         
         gc = conectar_google_sheets()
-        planilha = gc.open(PLANILHA_CRIAR_ORDENS)
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
         
         for aba in planilha.worksheets():
             if aba.title.upper() in ["LIXEIRA", "DADOS"]:
@@ -1889,7 +1904,7 @@ def excluir_definitivo():
         linha_alvo = int(linha_str)
         
         gc = conectar_google_sheets()
-        planilha = gc.open(PLANILHA_CRIAR_ORDENS)
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
         aba_lixeira = planilha.worksheet("LIXEIRA")
         
         aba_lixeira.delete_rows(linha_alvo)
@@ -1917,7 +1932,7 @@ def atualizar_status_lote_por_indice():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
             
-        planilha = gc.open(PLANILHA_BAIXAS) if 'PLANILHA_BAIXAS' in globals() else gc.open("BAIXAS")
+        planilha = abrir_planilha_cache(PLANILHA_BAIXAS) if 'PLANILHA_BAIXAS' in globals() else abrir_planilha_cache("BAIXAS")
         
         try:
             aba = planilha.worksheet(data_consulta)
@@ -2000,7 +2015,7 @@ def validar_saldo_erp_inventario():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         
         for item in itens_visiveis:
             aba = item.get('Aba')
@@ -2078,7 +2093,7 @@ def atualizar_ive():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         sheet_mov = planilha_mov.worksheet(aba)
 
         cabecalho = [str(col).upper().strip() for col in sheet_mov.row_values(1)]
@@ -2121,7 +2136,7 @@ def atualizar_inventario_em_massa():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         abas_cache = {}
 
         for item in itens:
@@ -2190,7 +2205,7 @@ def validar_saldo_erp():
 
             gc = conectar_google_sheets()
             if gc:
-                planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+                planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
                 todas_abas = planilha_mov.worksheets()
                 
                 for aba in todas_abas:
@@ -2274,7 +2289,7 @@ def salvar_suficiente_erp():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         abas_cache = {}
 
         for item in itens:
@@ -2334,7 +2349,7 @@ def exportar_excel_consultar_baixas():
         if not gc:
             return "Erro de conexão com o Google Sheets.", 500
 
-        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         
         try:
             sheet_mov = planilha_mov.worksheet(data_consulta)
@@ -2417,7 +2432,7 @@ def consultar_baguetes_periodo():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         lista_perdas = []
         lista_sucatas = []
         todas_abas = planilha_mov.worksheets()
@@ -2553,7 +2568,7 @@ def atualizar_status_lote():
             return jsonify({'sucesso': False, 'mensagem': 'Nenhum ID fornecido.'}), 400
             
         gc = conectar_google_sheets()
-        planilha = gc.open(PLANILHA_CRIAR_ORDENS)
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
         
         ids_restantes = set(ids)
         
@@ -2596,7 +2611,7 @@ def atualizar_status_lote():
 def listar_lixeira():
     try:
         gc = conectar_google_sheets()
-        planilha = gc.open(PLANILHA_CRIAR_ORDENS)
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
         try:
             aba_lixeira = planilha.worksheet("LIXEIRA")
         except:
@@ -2645,7 +2660,7 @@ def remover_definitivo_lixeira():
         id_item = str(dados.get('id', '')).strip()
         
         gc = conectar_google_sheets()
-        planilha = gc.open(PLANILHA_CRIAR_ORDENS)
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
         aba_lixeira = planilha.worksheet("LIXEIRA")
         
         linhas = aba_lixeira.get_all_values()
@@ -2677,7 +2692,7 @@ def consultar_etiquetas():
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
             
         # Abre o ficheiro próprio de etiquetas
-        planilha = gc.open(NOME_PLANILHA_ETIQUETA_PROPRIA)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_ETIQUETA_PROPRIA)
         try:
             sheet = planilha.worksheet('etiqueta')
         except:
@@ -2713,7 +2728,7 @@ def salvar_etiquetas():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
             
-        planilha = gc.open(NOME_PLANILHA_ETIQUETA_PROPRIA)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_ETIQUETA_PROPRIA)
         try:
             sheet = planilha.worksheet('etiqueta')
         except:
@@ -2744,7 +2759,7 @@ def excluir_etiqueta():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
             
-        planilha = gc.open(NOME_PLANILHA_ETIQUETA_PROPRIA)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_ETIQUETA_PROPRIA)
         try:
             sheet = planilha.worksheet('etiqueta')
         except:
@@ -2774,7 +2789,7 @@ def limpar_etiquetas():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
             
-        planilha = gc.open(NOME_PLANILHA_ETIQUETA_PROPRIA)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_ETIQUETA_PROPRIA)
         try:
             sheet = planilha.worksheet('etiqueta')
         except:
@@ -2800,7 +2815,7 @@ def carregar_base_acessorios():
         if not gc:
             return
         
-        planilha = gc.open(NOME_PLANILHA_ACESSORIOS)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS)
         sheet = planilha.worksheet('PRODUTOS')
         dados = sheet.get_all_records()
         df = pd.DataFrame(dados)
@@ -2863,7 +2878,7 @@ def salvar_lote_acessorios():
             return jsonify({"sucesso": False, "mensagem": "Data ou itens não informados."}), 400
 
         gc = conectar_google_sheets()
-        planilha = gc.open(NOME_PLANILHA_ACESSORIOS)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS)
 
         aba_nova = False
         try:
@@ -2986,7 +3001,7 @@ def preencher_valores_anteriores_acessorios():
             return jsonify({"sucesso": False, "mensagem": "Selecione a data da aba."}), 400
 
         gc = conectar_google_sheets()
-        planilha = gc.open("acessorios_movimentacao")
+        planilha = abrir_planilha_cache("acessorios_movimentacao")
 
         try:
             aba = planilha.worksheet(data_alvo)
@@ -3045,7 +3060,7 @@ def consultar_acessorios():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão.'}), 500
 
-        planilha = gc.open(NOME_PLANILHA_ACESSORIOS)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS)
         todas_abas = planilha.worksheets()
         lista_itens = []
 
@@ -3099,7 +3114,7 @@ def excluir_acessorio():
         id_alvo = str(dados.get('id', '')).strip()
 
         gc = conectar_google_sheets()
-        planilha = gc.open(NOME_PLANILHA_ACESSORIOS)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS)
         sheet = planilha.worksheet(data_mov)
         
         linhas = sheet.get_all_values()
@@ -3126,7 +3141,7 @@ def editar_acessorio():
         nova_quantidade = dados.get('quantidade')
 
         gc = conectar_google_sheets()
-        planilha = gc.open(NOME_PLANILHA_ACESSORIOS)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS)
         sheet = planilha.worksheet(data_mov)
         
         linhas = sheet.get_all_values()
@@ -3160,7 +3175,7 @@ def carregar_base_recebimento():
         if not gc:
             return
         
-        planilha = gc.open(NOME_PLANILHA_RECEBIMENTO)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_RECEBIMENTO)
         try:
             sheet = planilha.worksheet('PRODUTOS')
         except:
@@ -3217,7 +3232,7 @@ def salvar_recebimento():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'})
 
-        planilha = gc.open(NOME_PLANILHA_RECEBIMENTO)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_RECEBIMENTO)
         
         try:
             sheet = planilha.worksheet(data_lote)
@@ -3260,7 +3275,7 @@ def consultar_recebimento():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
             
-        planilha = gc.open(NOME_PLANILHA_RECEBIMENTO)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_RECEBIMENTO)
         
         # 1. Carrega todos os produtos oficiais da base
         produtos_base = {}
@@ -3385,7 +3400,7 @@ def excluir_recebimento():
         id_alvo = str(dados.get('id')).strip()
         
         gc = conectar_google_sheets()
-        planilha = gc.open(NOME_PLANILHA_RECEBIMENTO)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_RECEBIMENTO)
         sheet = planilha.worksheet(aba)
         
         linhas = sheet.get_all_values()
@@ -3409,7 +3424,7 @@ def editar_recebimento():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
             
-        planilha = gc.open(NOME_PLANILHA_RECEBIMENTO)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_RECEBIMENTO)
         sheet = planilha.worksheet(aba)
         
         linhas = sheet.get_all_values()
@@ -3463,7 +3478,7 @@ def atualizar_tipo_lote_por_id():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
             
-        planilha = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         
         try:
             aba = planilha.worksheet(data_consulta)
@@ -3526,7 +3541,7 @@ def atualizar_status_acessorios_lote():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
             
-        planilha = gc.open(NOME_PLANILHA_ACESSORIOS)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS)
         
         try:
             aba = planilha.worksheet(data_consulta)
@@ -3587,7 +3602,7 @@ def salvar_saldo_acessorio_lote():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
             
-        planilha = gc.open(NOME_PLANILHA_ACESSORIOS)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS)
         
         # Garante que a aba SALDO_ACESSORIOS existe
         try:
@@ -3665,7 +3680,7 @@ def consultar_saldo_acessorios():
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
             
         try:
-            planilha = gc.open(NOME_PLANILHA_ACESSORIOS)
+            planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS)
             aba_saldo = planilha.worksheet("SALDO_ACESSORIOS")
         except Exception:
             return jsonify({'sucesso': True, 'saldos': {}})
@@ -3711,7 +3726,7 @@ def verificar_acessorios_existentes():
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
             
         try:
-            planilha = gc.open(NOME_PLANILHA_ACESSORIOS)
+            planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS)
             aba = planilha.worksheet(data_mov)
         except Exception:
             # Se a aba do dia ainda não existe, significa que não há duplicados
@@ -3771,7 +3786,7 @@ def editar_ordem_criada():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha = gc.open(PLANILHA_CRIAR_ORDENS)
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
 
         abas_para_buscar = []
         if data_ordem:
@@ -3870,7 +3885,7 @@ def salvar_valores_acessorios():
             return jsonify({"sucesso": False, "mensagem": "Nenhum item enviado."}), 400
 
         gc = conectar_google_sheets()
-        planilha = gc.open("acessorios_movimentacao")
+        planilha = abrir_planilha_cache("acessorios_movimentacao")
 
         try:
             aba_valor = planilha.worksheet("Valor")
@@ -3976,7 +3991,7 @@ def login_usuario():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         aba_user = _obter_ou_criar_aba_usuario(planilha_mov)
         linhas = aba_user.get_all_values()
 
@@ -4015,7 +4030,7 @@ def listar_usuarios():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         aba_user = _obter_ou_criar_aba_usuario(planilha_mov)
         linhas = aba_user.get_all_values()
 
@@ -4061,7 +4076,7 @@ def cadastrar_usuario():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         aba_user = _obter_ou_criar_aba_usuario(planilha_mov)
         linhas = aba_user.get_all_values()
 
@@ -4093,7 +4108,7 @@ def excluir_usuario():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         aba_user = _obter_ou_criar_aba_usuario(planilha_mov)
         linhas = aba_user.get_all_values()
 
@@ -4135,7 +4150,7 @@ def verificar_baixa_existente():
         return jsonify({"sucesso": False, "mensagem": "Erro de conexão com o Google Sheets."}), 500
 
     try:
-        planilha_mov = gc.open(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         sheet_mov = planilha_mov.worksheet(data_mov)
         linhas = sheet_mov.get_all_values()
     except gspread.exceptions.WorksheetNotFound:
