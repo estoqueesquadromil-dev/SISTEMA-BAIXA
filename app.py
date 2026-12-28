@@ -272,7 +272,7 @@ def salvar_lote():
 @app.route('/atualizar_status_lote_por_id', methods=['POST'])
 def atualizar_status_lote_por_id():
     try:
-        dados = request.get_json()
+        dados = request.get_json(force=True, silent=True) or {}
         if not dados:
             return jsonify({'sucesso': False, 'mensagem': 'Dados inválidos enviados.'}), 400
             
@@ -873,7 +873,7 @@ def buscar_dados_ordens():
 @app.route('/salvar_ordem_producao', methods=['POST'])
 def salvar_ordem_producao():
     try:
-        dados = request.get_json()
+        dados = request.get_json(force=True, silent=True) or {}
         data_hoje = dados.get('data')
         itens_ordem = dados.get('itens', [])
         
@@ -1023,7 +1023,7 @@ def listar_ordens_criadas():
 @app.route('/alternar_status_ordem', methods=['POST'])
 def alternar_status_ordem():
     try:
-        dados = request.get_json()
+        dados = request.get_json(force=True, silent=True) or {}
         id_ordem = str(dados.get('id', '')).strip()
         feito_val = dados.get('feito', False)
         
@@ -1062,7 +1062,7 @@ def alternar_status_ordem():
 @app.route('/atualizar_status_lote_ordens_por_id', methods=['POST'])
 def atualizar_status_lote_ordens_por_id():
     try:
-        dados = request.get_json()
+        dados = request.get_json(force=True, silent=True) or {}
         if not dados:
             return jsonify({'sucesso': False, 'mensagem': 'Dados inválidos.'}), 400
             
@@ -1129,7 +1129,7 @@ def atualizar_status_lote_ordens_por_id():
 @app.route('/excluir_ordem_criada', methods=['POST'])
 def excluir_ordem_criada():
     try:
-        dados = request.get_json()
+        dados = request.get_json(force=True, silent=True) or {}
         id_ordem = dados.get('id', '') # Formato recebido: "YYYY-MM-DD|linha"
         
         if '|' not in id_ordem:
@@ -1332,7 +1332,7 @@ def salvar_peso_metro_vidro():
 
 @app.route('/salvar_lote_perdas', methods=['POST'])
 def salvar_lote_perdas():
-    dados = request.get_json()
+    dados = request.get_json(force=True, silent=True) or {}
     data_lancamento = dados.get('data')
     itens = dados.get('itens', [])
 
@@ -1447,7 +1447,7 @@ def consultar_perdas():
 @app.route('/excluir_perda', methods=['POST'])
 def excluir_perda():
     try:
-        dados = request.get_json()
+        dados = request.get_json(force=True, silent=True) or {}
         id_item = str(dados.get('id', '')).strip()
 
         if not id_item:
@@ -1855,7 +1855,7 @@ def excluir_outra_perda():
 @app.route('/mover_para_lixeira', methods=['POST'])
 def mover_para_lixeira():
     try:
-        dados = request.get_json()
+        dados = request.get_json(force=True, silent=True) or {}
         id_ordem = str(dados.get('id', '')).strip()
         
         gc = conectar_google_sheets()
@@ -1898,7 +1898,7 @@ def mover_para_lixeira():
 @app.route('/excluir_definitivo', methods=['POST'])
 def excluir_definitivo():
     try:
-        dados = request.get_json()
+        dados = request.get_json(force=True, silent=True) or {}
         id_ordem = dados.get('id', '')
         _, linha_str = id_ordem.split('|')
         linha_alvo = int(linha_str)
@@ -1917,7 +1917,7 @@ def excluir_definitivo():
 @app.route('/atualizar_status_lote_por_indice', methods=['POST'])
 def atualizar_status_lote_por_indice():
     try:
-        dados = request.get_json()
+        dados = request.get_json(force=True, silent=True) or {}
         if not dados:
             return jsonify({'sucesso': False, 'mensagem': 'Dados inválidos enviados.'}), 400
             
@@ -1983,7 +1983,7 @@ def atualizar_status_lote_por_indice():
 @app.route('/validar_saldo_erp_inventario', methods=['POST'])
 def validar_saldo_erp_inventario():
     try:
-        dados = request.get_json()
+        dados = request.get_json(force=True, silent=True) or {}
         txt_saldos = dados.get('texto_saldos', '')
         itens_visiveis = dados.get('itens', [])
         
@@ -2560,7 +2560,7 @@ def consultar_baguetes_periodo():
 @app.route('/atualizar_status_lote', methods=['POST'])
 def atualizar_status_lote():
     try:
-        dados = request.get_json()
+        dados = request.get_json(force=True, silent=True) or {}
         ids = dados.get('ids', [])
         feito_val = dados.get('feito', False)
         
@@ -2656,7 +2656,7 @@ def listar_lixeira():
 @app.route('/remover_definitivo_lixeira', methods=['POST'])
 def remover_definitivo_lixeira():
     try:
-        dados = request.get_json()
+        dados = request.get_json(force=True, silent=True) or {}
         id_item = str(dados.get('id', '')).strip()
         
         gc = conectar_google_sheets()
@@ -3463,7 +3463,7 @@ def editar_recebimento():
 @app.route('/atualizar_tipo_lote_por_id', methods=['POST'])
 def atualizar_tipo_lote_por_id():
     try:
-        dados = request.get_json()
+        dados = request.get_json(force=True, silent=True) or {}
         if not dados:
             return jsonify({'sucesso': False, 'mensagem': 'Dados inválidos enviados.'}), 400
             
@@ -3526,7 +3526,7 @@ def atualizar_tipo_lote_por_id():
 @app.route('/atualizar_status_acessorios_lote', methods=['POST'])
 def atualizar_status_acessorios_lote():
     try:
-        dados = request.get_json()
+        dados = request.get_json(force=True, silent=True) or {}
         if not dados:
             return jsonify({'sucesso': False, 'mensagem': 'Dados inválidos enviados.'}), 400
             
@@ -3590,7 +3590,7 @@ def atualizar_status_acessorios_lote():
 @app.route('/salvar_saldo_acessorio_lote', methods=['POST'])
 def salvar_saldo_acessorio_lote():
     try:
-        dados = request.get_json()
+        dados = request.get_json(force=True, silent=True) or {}
         if not dados or 'itens' not in dados:
             return jsonify({'sucesso': False, 'mensagem': 'Nenhum dado enviado.'}), 400
             
@@ -3714,7 +3714,7 @@ def consultar_saldo_acessorios():
 @app.route('/verificar_acessorios_existentes', methods=['POST'])
 def verificar_acessorios_existentes():
     try:
-        dados = request.get_json()
+        dados = request.get_json(force=True, silent=True) or {}
         data_mov = request.args.get('data') or dados.get('data')
         itens = dados.get('itens', [])
         
