@@ -689,7 +689,7 @@ def atualizar_inventario():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha_mov = NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         sheet_mov = planilha_mov.worksheet(aba)
         
         cabecalho = [str(col).upper().strip() for col in sheet_mov.row_values(1)]
@@ -735,7 +735,7 @@ def exportar_excel_inventario():
         if not gc:
             return "Erro de conexão com o Google Sheets.", 500
 
-        planilha_mov = NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
         
         delta = timedelta(days=1)
         datas_para_consultar = []
@@ -1527,7 +1527,7 @@ def _executar_sheets_seguro(func, tentativas=2, fallback=None):
     try:
         return _executar_sheets_com_retry(func, tentativas=tentativas), None
     except gspread.exceptions.APIError as e:
-        if _is_429(e):
+        if '429' in str(e):
             return fallback, 'Limite de requisições do Google Sheets atingido (429).'
         return fallback, str(e)
     except Exception as e:
