@@ -1461,6 +1461,7 @@ def excluir_perda():
 
 
 
+import random
 
 # ==========================================
 # MÓDULO DE OUTRAS PERDAS
@@ -1469,8 +1470,7 @@ NOME_PLANILHA_OUTRAS_PERDAS = 'Outras Perdas'
 NOME_ABA_OUTRAS_PERDAS = 'Todas_Perdas'
 
 TIPOS_OUTRAS_PERDAS = [
-    'Folha',
-    'Madeira',
+    'Folha de Madeira',
     'Produto Acabado',
     'Temperado',
     'Tinta',
@@ -1479,11 +1479,27 @@ TIPOS_OUTRAS_PERDAS = [
 ]
 
 _CACHE_OUTRAS_PERDAS = {'timestamp': 0.0, 'linhas': None}
-_TTL_OUTRAS_PERDAS = 20  # segundos
+_TTL_OUTRAS_PERDAS = 90  # segundos em cache de leitura
+
+_ABA_OUTRAS_PERDAS_CACHE = {'worksheet': None, 'ts': 0.0}
+_TTL_ABA_OUTRAS_PERDAS = 600  # 10 min para evitar gc.open() repetido
+
+
+def _executar_sheets_com_retry(func, tentativas=4):
+    for i in range(tentativas):
+        try:
+            return func()
+        except gspread.exceptions.APIError as e:
+            if '429' in str(e) and i < tentativas - 1:
+                time.sleep((2 ** i) + random.uniform(0.3, 0.9))
+                continue
+            raise
 
 
 def _normalizar_tipo_outra_perda(tipo_raw):
     texto = ' '.join(str(tipo_raw or '').strip().lower().split())
+    if texto in ('folha', 'madeira', 'folha madeira', 'folha de madeira'):
+        return 'Folha de Madeira'
     mapa = {t.lower(): t for t in TIPOS_OUTRAS_PERDAS}
     if texto in mapa:
         return mapa[texto]
@@ -1493,22 +1509,40 @@ def _normalizar_tipo_outra_perda(tipo_raw):
 
 
 def _obter_aba_outras_perdas(criar_se_nao_existir=True):
+    agora = time.time()
+    if (
+        _ABA_OUTRAS_PERDAS_CACHE['worksheet'] is not None
+        and (agora - _ABA_OUTRAS_PERDAS_CACHE['ts']) < _TTL_ABA_OUTRAS_PERDAS
+    ):
+        return _ABA_OUTRAS_PERDAS_CACHE['worksheet'], None
+
     gc = conectar_google_sheets()
     if not gc:
         return None, 'Erro de conexão com o Google Sheets.'
 
-    planilha = gc.open(NOME_PLANILHA_OUTRAS_PERDAS)
     try:
-        aba = planilha.worksheet(NOME_ABA_OUTRAS_PERDAS)
-    except gspread.exceptions.WorksheetNotFound:
-        if not criar_se_nao_existir:
-            return None, f'Aba {NOME_ABA_OUTRAS_PERDAS} não encontrada.'
-        aba = planilha.add_worksheet(title=NOME_ABA_OUTRAS_PERDAS, rows='2000', cols='7')
-        aba.append_row([
-            'ID', 'Data', 'Tipo de Perda', 'Quantidade',
-            'Status', 'Usuário/Registro', 'Qtd_Sistema'
-        ])
+        planilha = _executar_sheets_com_retry(lambda: gc.open(NOME_PLANILHA_OUTRAS_PERDAS))
+        try:
+            aba = _executar_sheets_com_retry(lambda: planilha.worksheet(NOME_ABA_OUTRAS_PERDAS))
+        except gspread.exceptions.WorksheetNotFound:
+            if not criar_se_nao_existir:
+                return None, f'Aba {NOME_ABA_OUTRAS_PERDAS} não encontrada.'
+            aba = _executar_sheets_com_retry(
+                lambda: planilha.add_worksheet(title=NOME_ABA_OUTRAS_PERDAS, rows='2000', cols='7')
+            )
+            _executar_sheets_com_retry(
+                lambda: aba.append_row([
+                    'ID', 'Data', 'Tipo de Perda', 'Quantidade',
+                    'Status', 'Usuário/Registro', 'Qtd_Sistema'
+                ])
+            )
+    except gspread.exceptions.APIError as e:
+        if '429' in str(e) and _ABA_OUTRAS_PERDAS_CACHE['worksheet'] is not None:
+            return _ABA_OUTRAS_PERDAS_CACHE['worksheet'], None
+        raise
 
+    _ABA_OUTRAS_PERDAS_CACHE['worksheet'] = aba
+    _ABA_OUTRAS_PERDAS_CACHE['ts'] = agora
     return aba, None
 
 
@@ -1525,9 +1559,17 @@ def _ler_outras_perdas_cache(forcar_atualizacao=False):
     if erro:
         if 'não encontrada' in erro.lower():
             return [], None
+        if _CACHE_OUTRAS_PERDAS['linhas'] is not None:
+            return _CACHE_OUTRAS_PERDAS['linhas'], None
         return None, erro
 
-    linhas = aba.get_all_values()
+    try:
+        linhas = _executar_sheets_com_retry(lambda: aba.get_all_values())
+    except gspread.exceptions.APIError as e:
+        if '429' in str(e) and _CACHE_OUTRAS_PERDAS['linhas'] is not None:
+            return _CACHE_OUTRAS_PERDAS['linhas'], None
+        raise
+
     _CACHE_OUTRAS_PERDAS['timestamp'] = agora
     _CACHE_OUTRAS_PERDAS['linhas'] = linhas
     return linhas, None
@@ -1549,12 +1591,12 @@ def salvar_lote_outras_perdas():
         if erro:
             return jsonify({'sucesso': False, 'mensagem': erro}), 500
 
-        linhas_atuais = aba.get_all_values()
+        linhas_atuais = _executar_sheets_com_retry(lambda: aba.get_all_values())
         if not linhas_atuais:
-            aba.append_row([
+            _executar_sheets_com_retry(lambda: aba.append_row([
                 'ID', 'Data', 'Tipo de Perda', 'Quantidade',
                 'Status', 'Usuário/Registro', 'Qtd_Sistema'
-            ])
+            ]))
 
         linhas_para_adicionar = []
         for item in itens:
@@ -1565,9 +1607,11 @@ def salvar_lote_outras_perdas():
 
             row_id = str(uuid.uuid4())[:8]
             status_inicial = str(item.get('status') or 'Não').strip()
-            if status_inicial.lower() not in ('sim', 'não', 'nao'):
+            if status_inicial.lower() in ('nao', 'n', 'false', '0'):
                 status_inicial = 'Não'
-            if status_inicial.lower() == 'nao':
+            elif status_inicial.lower() in ('sim', 's', 'true', '1'):
+                status_inicial = 'Sim'
+            else:
                 status_inicial = 'Não'
 
             qtd_sheet = int(val_float) if float(val_float).is_integer() else round(val_float, 3)
@@ -1586,7 +1630,9 @@ def salvar_lote_outras_perdas():
         if not linhas_para_adicionar:
             return jsonify({'sucesso': False, 'mensagem': 'Nenhuma quantidade válida para salvar.'}), 400
 
-        aba.append_rows(linhas_para_adicionar, value_input_option='USER_ENTERED')
+        _executar_sheets_com_retry(
+            lambda: aba.append_rows(linhas_para_adicionar, value_input_option='USER_ENTERED')
+        )
         _CACHE_OUTRAS_PERDAS['timestamp'] = 0.0
         _CACHE_OUTRAS_PERDAS['linhas'] = None
 
@@ -1602,7 +1648,8 @@ def salvar_lote_outras_perdas():
 def consultar_outras_perdas():
     data_inicio = request.args.get('inicio', '').strip()
     data_fim = request.args.get('fim', '').strip()
-    tipo_filtro = _normalizar_tipo_outra_perda(request.args.get('tipo', '')) if request.args.get('tipo', '').strip() else ''
+    tipo_raw = request.args.get('tipo', '').strip()
+    tipo_filtro = _normalizar_tipo_outra_perda(tipo_raw) if tipo_raw else ''
     status_filtro = request.args.get('status', '').strip()
     forcar = request.args.get('refresh', '').strip() == '1'
 
@@ -1682,7 +1729,7 @@ def atualizar_status_outras_perdas_lote():
         if erro:
             return jsonify({'sucesso': False, 'mensagem': erro}), 404
 
-        linhas = aba.get_all_values()
+        linhas = _executar_sheets_com_retry(lambda: aba.get_all_values())
         if not linhas or len(linhas) < 2:
             return jsonify({'sucesso': False, 'mensagem': 'Planilha vazia.'}), 404
 
@@ -1702,7 +1749,9 @@ def atualizar_status_outras_perdas_lote():
                 contador += 1
 
         if atualizacoes:
-            aba.batch_update(atualizacoes, value_input_option='USER_ENTERED')
+            _executar_sheets_com_retry(
+                lambda: aba.batch_update(atualizacoes, value_input_option='USER_ENTERED')
+            )
 
         _CACHE_OUTRAS_PERDAS['timestamp'] = 0.0
         _CACHE_OUTRAS_PERDAS['linhas'] = None
@@ -1728,7 +1777,7 @@ def excluir_outra_perda():
         if erro:
             return jsonify({'sucesso': False, 'mensagem': erro}), 404
 
-        linhas = aba.get_all_values()
+        linhas = _executar_sheets_com_retry(lambda: aba.get_all_values())
         if not linhas or len(linhas) < 2:
             return jsonify({'sucesso': False, 'mensagem': 'Registro não encontrado.'}), 404
 
@@ -1738,7 +1787,7 @@ def excluir_outra_perda():
         for idx_linha, row in enumerate(linhas[1:], start=2):
             val_id = str(row[idx_id]).strip() if len(row) > idx_id else ''
             if val_id == id_item:
-                aba.delete_rows(idx_linha)
+                _executar_sheets_com_retry(lambda: aba.delete_rows(idx_linha))
                 _CACHE_OUTRAS_PERDAS['timestamp'] = 0.0
                 _CACHE_OUTRAS_PERDAS['linhas'] = None
                 return jsonify({'sucesso': True, 'mensagem': 'Registro excluído com sucesso!'})
