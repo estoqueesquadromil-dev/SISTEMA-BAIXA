@@ -66,13 +66,39 @@ NOME_PLANILHA_RECEBIMENTO = 'recebimento_mercadoria'
 produtos_cache = []
 codigos_validos_set = set()
 
+_GC_CACHE = {"client": None, "ts": 0.0}
+_TTL_GC_CACHE = 900  # 15 min
+_PLANILHA_CACHE = {}
+_TTL_PLANILHA_CACHE = 300  # 5 min
+
+
 def conectar_google_sheets():
+    agora = time.time()
+    if _GC_CACHE["client"] is not None and (agora - _GC_CACHE["ts"]) < _TTL_GC_CACHE:
+        return _GC_CACHE["client"]
     try:
         gc = gspread.service_account(filename='credenciais.json')
+        _GC_CACHE["client"] = gc
+        _GC_CACHE["ts"] = agora
         return gc
     except Exception as e:
         print(f"[ERRO] Falha ao autenticar com o Google Sheets: {e}")
         return None
+
+
+def abrir_planilha_cache(nome_planilha, gc=None):
+    agora = time.time()
+    entrada = _PLANILHA_CACHE.get(nome_planilha)
+    if entrada and (agora - entrada["ts"]) < _TTL_PLANILHA_CACHE:
+        return entrada["planilha"]
+
+    cliente = gc or conectar_google_sheets()
+    if not cliente:
+        return None
+
+    planilha = _executar_sheets_com_retry(lambda: cliente.open(nome_planilha), tentativas=2)
+    _PLANILHA_CACHE[nome_planilha] = {"planilha": planilha, "ts": agora}
+    return planilha
 
 def carregar_base_produtos():
     global produtos_cache, codigos_validos_set
@@ -1564,11 +1590,15 @@ def _ler_outras_perdas_cache(forcar_atualizacao=False):
         return None, erro
 
     try:
-        linhas = _executar_sheets_com_retry(lambda: aba.get_all_values())
+        linhas = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
     except gspread.exceptions.APIError as e:
-        if '429' in str(e) and _CACHE_OUTRAS_PERDAS['linhas'] is not None:
+        if '429' in str(e):
+            if _CACHE_OUTRAS_PERDAS['linhas'] is not None:
+                return _CACHE_OUTRAS_PERDAS['linhas'], None
+            return None, 'Limite de leitura do Google Sheets atingido (429). Aguarde ~1 min e tente novamente.'
+        if _CACHE_OUTRAS_PERDAS['linhas'] is not None:
             return _CACHE_OUTRAS_PERDAS['linhas'], None
-        raise
+        return None, f'Erro na API do Google Sheets: {e}'
 
     _CACHE_OUTRAS_PERDAS['timestamp'] = agora
     _CACHE_OUTRAS_PERDAS['linhas'] = linhas
