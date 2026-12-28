@@ -238,7 +238,9 @@
         <button class="btn-aba" onclick="mudarAba('etiqueta', this)">Etiqueta</button>
         <button class="btn-aba" onclick="mudarAba('acessorios', this)">Acessórios</button>
         <button class="btn-aba" onclick="mudarAba('recebimento', this)">Recebimento</button>
+        <button class="btn-aba" onclick="mudarAba('outras-perdas', this)">Outras Perdas</button>
         <button class="btn-aba" onclick="mudarAba('usuario', this)">Usuário</button>
+
     </div>
 
     <!-- PAINEL 1: REALIZAR BAIXA -->
@@ -1330,6 +1332,160 @@
 </div>
 
 
+
+
+
+<!-- PAINEL OUTRAS PERDAS -->
+<div id="painel-outras-perdas" class="painel" style="display: none;">
+    <h2>Outras Perdas</h2>
+
+    <!-- Formulário de Lançamento -->
+    <div style="background: #f8f9fa; padding: 15px; border-radius: 6px; margin-top: 15px; border: 1px solid #ddd;">
+        <h3>Registrar Nova Perda</h3>
+        <div style="display: flex; gap: 15px; flex-wrap: wrap; align-items: flex-end; margin-top: 10px;">
+            <div style="flex: 1; min-width: 150px;">
+                <label for="outra-perda-data" style="display: block; margin-bottom: 5px; font-weight: bold;">Data:</label>
+                <input type="date" id="outra-perda-data" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px;">
+            </div>
+
+            <div style="flex: 2; min-width: 220px;">
+                <label for="outra-perda-tipo" style="display: block; margin-bottom: 5px; font-weight: bold;">Tipo:</label>
+                <select id="outra-perda-tipo" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px;">
+                    <option value="Folha">Folha</option>
+                    <option value="Madeira">Madeira</option>
+                    <option value="Produto Acabado">Produto Acabado</option>
+                    <option value="Temperado">Temperado</option>
+                    <option value="Tinta">Tinta</option>
+                    <option value="Embalagem">Embalagem</option>
+                    <option value="Outros">Outros</option>
+                </select>
+            </div>
+
+            <div style="flex: 1; min-width: 140px;">
+                <label for="outra-perda-qtd" style="display: block; margin-bottom: 5px; font-weight: bold;">Quantidade (un):</label>
+                <input type="text" id="outra-perda-qtd" placeholder="Ex: 5 ou 5,5" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px;">
+            </div>
+
+            <div>
+                <button type="button" onclick="adicionarOutraPerdaTemp()" style="padding: 9px 16px; background-color: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold;">
+                    Adicionar
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tabela Temporária (Lote Pendente) -->
+    <div style="margin-top: 20px;">
+        <h4>Itens Adicionados para Salvar</h4>
+        <div style="overflow-x: auto;">
+            <table id="tabela-lote-outras-perdas" style="width: 100%; border-collapse: collapse; margin-top: 5px; background: white;">
+                <thead>
+                    <tr style="background-color: #e9ecef; text-align: left;">
+                        <th style="padding: 8px; border: 1px solid #ddd;">Data</th>
+                        <th style="padding: 8px; border: 1px solid #ddd;">Tipo</th>
+                        <th style="padding: 8px; border: 1px solid #ddd;">Quantidade</th>
+                        <th style="padding: 8px; border: 1px solid #ddd; text-align: center;">Ações</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td colspan="4" style="text-align: center; color: #777; padding: 12px;">Nenhum item adicionado ao lote.</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+        <button type="button" id="btn-salvar-outras-perdas" onclick="salvarLoteOutrasPerdas(this)" style="margin-top: 10px; padding: 10px 20px; background-color: #28a745; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 14px;">
+            Salvar Lista de Outras Perdas
+        </button>
+    </div>
+
+    <hr style="margin: 30px 0; border: 0; border-top: 1px solid #ccc;">
+
+    <!-- Consulta e Alteração de Status em Lote -->
+    <div>
+        <h3>Consultar Outras Perdas Registradas</h3>
+        <div style="display: flex; gap: 15px; flex-wrap: wrap; align-items: flex-end; margin-top: 10px; background: #f1f3f5; padding: 15px; border-radius: 6px;">
+            <div>
+                <label style="display: block; margin-bottom: 5px;">Início:</label>
+                <input type="date" id="filtro-outra-perda-inicio" style="padding: 6px; border: 1px solid #ccc; border-radius: 4px;">
+            </div>
+            <div>
+                <label style="display: block; margin-bottom: 5px;">Fim:</label>
+                <input type="date" id="filtro-outra-perda-fim" style="padding: 6px; border: 1px solid #ccc; border-radius: 4px;">
+            </div>
+            <div>
+                <label style="display: block; margin-bottom: 5px;">Tipo:</label>
+                <select id="filtro-outra-perda-tipo" style="padding: 7px; border: 1px solid #ccc; border-radius: 4px;">
+                    <option value="">Todos os Tipos</option>
+                    <option value="Folha">Folha</option>
+                    <option value="Madeira">Madeira</option>
+                    <option value="Produto Acabado">Produto Acabado</option>
+                    <option value="Temperado">Temperado</option>
+                    <option value="Tinta">Tinta</option>
+                    <option value="Embalagem">Embalagem</option>
+                    <option value="Outros">Outros</option>
+                </select>
+            </div>
+            <div>
+                <label style="display: block; margin-bottom: 5px;">Status:</label>
+                <select id="filtro-outra-perda-status" style="padding: 7px; border: 1px solid #ccc; border-radius: 4px;">
+                    <option value="">Todos</option>
+                    <option value="Sim">Sim</option>
+                    <option value="Não">Não</option>
+                </select>
+            </div>
+            <div>
+                <button type="button" onclick="consultarOutrasPerdas(true)" style="padding: 8px 15px; background-color: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold;">
+                    Filtrar
+                </button>
+            </div>
+        </div>
+
+        <!-- Barra única de marcação em lote (1 batch_update por clique) -->
+        <div style="margin-top: 14px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; background: #eef4fc; padding: 10px 14px; border-radius: 6px; border: 1px solid #cce0f5;">
+            <span id="contador-marcados-outras-perdas" style="font-weight: bold; color: #0056b3;">0 marcado(s)</span>
+            <label for="status-lote-outras-perdas" style="margin: 0; font-weight: bold;">Marcar como:</label>
+            <select id="status-lote-outras-perdas" style="padding: 6px 10px; border: 1px solid #ccc; border-radius: 4px;">
+                <option value="Sim">Sim</option>
+                <option value="Não">Não</option>
+            </select>
+            <button type="button" id="btn-salvar-status-outras-perdas" onclick="salvarStatusOutrasPerdasLote(this)" style="padding: 7px 14px; background-color: #0056b3; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold;">
+                Salvar Marcação
+            </button>
+        </div>
+
+        <div id="resumo-totais-outras-perdas" style="margin-top: 15px; display: flex; gap: 10px; flex-wrap: wrap;"></div>
+
+        <div style="overflow-x: auto; margin-top: 15px;">
+            <table id="tabela-consulta-outras-perdas" style="width: 100%; border-collapse: collapse; background: white;">
+                <thead>
+                    <tr style="background-color: #f8f9fa; text-align: left;">
+                        <th style="padding: 10px; border: 1px solid #ddd; width: 44px; text-align: center;">
+                            <input type="checkbox" id="check-todos-outras-perdas" onchange="alternarTodasOutrasPerdas(this)" style="width: 18px; height: 18px; cursor: pointer;">
+                        </th>
+                        <th style="padding: 10px; border: 1px solid #ddd;">Data</th>
+                        <th style="padding: 10px; border: 1px solid #ddd;">Tipo</th>
+                        <th style="padding: 10px; border: 1px solid #ddd;">Quantidade</th>
+                        <th style="padding: 10px; border: 1px solid #ddd;">Status</th>
+                        <th style="padding: 10px; border: 1px solid #ddd; text-align: center;">Ações</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td colspan="6" style="text-align: center; color: #777; padding: 15px;">Faça uma consulta para ver os registros.</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+
+
+
+
+
+    
     
     
 <script>
@@ -1961,6 +2117,23 @@ function mudarAba(aba, btn) {
         if (typeof consultarPerdasServidor === 'function') {
             consultarPerdasServidor();
         }
+    } else if (aba === 'outras-perdas') {
+        let painel = document.getElementById('painel-outras-perdas');
+        if (painel) { painel.style.display = 'block'; painel.classList.add('ativo'); }
+        let hoje = new Date().toISOString().split('T')[0];
+        let iniMes = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0];
+        if (document.getElementById('outra-perda-data') && !document.getElementById('outra-perda-data').value) {
+            document.getElementById('outra-perda-data').value = hoje;
+        }
+        if (document.getElementById('filtro-outra-perda-inicio') && !document.getElementById('filtro-outra-perda-inicio').value) {
+            document.getElementById('filtro-outra-perda-inicio').value = iniMes;
+        }
+        if (document.getElementById('filtro-outra-perda-fim') && !document.getElementById('filtro-outra-perda-fim').value) {
+            document.getElementById('filtro-outra-perda-fim').value = hoje;
+        }
+        if (typeof consultarOutrasPerdas === 'function') {
+            consultarOutrasPerdas(false);
+        }
     } else if (aba === 'aba-b' || aba === 'baguete') {
         let painelB = document.getElementById('painel-b');
         if (painelB) { 
@@ -2026,7 +2199,6 @@ document.addEventListener("DOMContentLoaded", function() {
         configurarAutocompleteRec('input-rec-nomus', 'res-rec-nomus');
     }
 });
-
 
     
 function processarValidacaoSucata() {
@@ -5307,6 +5479,186 @@ function abrirModalConfirmacaoDuplicidade({ codigo, dataMov, tipo, quantidade, s
 
     
 
+
+let listaOutrasPerdasTemp = [];
+
+function adicionarOutraPerdaTemp() {
+    const data = document.getElementById('outra-perda-data').value;
+    const tipo = document.getElementById('outra-perda-tipo').value;
+    const rawQtd = (document.getElementById('outra-perda-qtd').value || '').trim().replace(',', '.');
+    const qtd = parseFloat(rawQtd);
+
+    if (!data) return alert('Informe a data.');
+    if (isNaN(qtd) || qtd <= 0) return alert('Informe uma quantidade válida maior que zero.');
+
+    const existente = listaOutrasPerdasTemp.find(i => i.data === data && i.tipo === tipo);
+    if (existente) {
+        existente.quantidade = Number((existente.quantidade + qtd).toFixed(3));
+    } else {
+        listaOutrasPerdasTemp.push({ data, tipo, quantidade: Number(qtd.toFixed(3)) });
+    }
+
+    document.getElementById('outra-perda-qtd').value = '';
+    atualizarTabelaLoteOutrasPerdas();
+}
+
+function atualizarTabelaLoteOutrasPerdas() {
+    const tbody = document.querySelector('#tabela-lote-outras-perdas tbody');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+
+    if (listaOutrasPerdasTemp.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align: center; color: #777; padding: 12px;">Nenhum item adicionado ao lote.</td></tr>';
+        return;
+    }
+
+    listaOutrasPerdasTemp.forEach((item, idx) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td style="padding: 8px; border: 1px solid #ddd;">${item.data}</td>
+            <td style="padding: 8px; border: 1px solid #ddd;">${item.tipo}</td>
+            <td style="padding: 8px; border: 1px solid #ddd;">${item.quantidade}</td>
+            <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">
+                <button type="button" onclick="listaOutrasPerdasTemp.splice(${idx},1); atualizarTabelaLoteOutrasPerdas();" style="background:#dc3545;color:#fff;border:none;padding:4px 8px;border-radius:3px;cursor:pointer;">Excluir</button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+async function salvarLoteOutrasPerdas(btn) {
+    if (listaOutrasPerdasTemp.length === 0) return alert('Adicione pelo menos um item antes de salvar.');
+    if (btn && btn.disabled) return;
+
+    const sessao = JSON.parse(sessionStorage.getItem('usuarioLogadoSistemaBaixa') || '{}');
+    const usuario = sessao.usuario || sessao.nome || 'Sistema';
+    const dataPrincipal = listaOutrasPerdasTemp[0].data;
+
+    if (btn) { btn.disabled = true; btn.textContent = 'Salvando...'; }
+    try {
+        const resp = await fetch('/salvar_lote_outras_perdas', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ data: dataPrincipal, usuario, itens: listaOutrasPerdasTemp })
+        });
+        const res = await resp.json();
+        alert(res.mensagem || 'Concluído.');
+        if (res.sucesso) {
+            listaOutrasPerdasTemp = [];
+            atualizarTabelaLoteOutrasPerdas();
+            consultarOutrasPerdas(true);
+        }
+    } catch (e) {
+        alert('Erro de comunicação ao salvar.');
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Salvar Lista de Outras Perdas'; }
+    }
+}
+
+async function consultarOutrasPerdas(refresh = false) {
+    const inicio = document.getElementById('filtro-outra-perda-inicio').value;
+    const fim = document.getElementById('filtro-outra-perda-fim').value;
+    const tipo = document.getElementById('filtro-outra-perda-tipo').value;
+    const status = document.getElementById('filtro-outra-perda-status').value;
+
+    const params = new URLSearchParams({ inicio, fim, tipo, status });
+    if (refresh) params.set('refresh', '1');
+
+    const tbody = document.querySelector('#tabela-consulta-outras-perdas tbody');
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; padding: 15px;">Carregando...</td></tr>';
+
+    try {
+        const resp = await fetch('/consultar_outras_perdas?' + params.toString());
+        const dados = await resp.json();
+        if (!dados.sucesso) return alert('Erro: ' + dados.mensagem);
+
+        tbody.innerHTML = '';
+        if (!dados.itens || dados.itens.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: #777; padding: 15px;">Nenhum registro encontrado.</td></tr>';
+        } else {
+            dados.itens.forEach(item => {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">
+                        <input type="checkbox" class="check-outra-perda" data-id="${item.ID}" onchange="atualizarContadorOutrasPerdas()" style="width: 18px; height: 18px; cursor: pointer;">
+                    </td>
+                    <td style="padding: 8px; border: 1px solid #ddd;">${item.Data}</td>
+                    <td style="padding: 8px; border: 1px solid #ddd;">${item.Tipo}</td>
+                    <td style="padding: 8px; border: 1px solid #ddd;">${item.Quantidade}</td>
+                    <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; color: ${item.Status === 'Sim' ? '#28a745' : '#dc3545'};">${item.Status}</td>
+                    <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">
+                        <button type="button" class="btn-acao btn-excluir" onclick="excluirOutraPerda('${item.ID}')">Excluir</button>
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        const resumo = document.getElementById('resumo-totais-outras-perdas');
+        resumo.innerHTML = '';
+        Object.entries(dados.totais || {}).forEach(([k, v]) => {
+            const badge = document.createElement('div');
+            badge.style.cssText = 'background:#343a40;color:#fff;padding:6px 12px;border-radius:4px;font-size:13px;font-weight:bold;';
+            badge.textContent = `${k}: ${Number(v).toLocaleString('pt-BR')}`;
+            resumo.appendChild(badge);
+        });
+
+        const master = document.getElementById('check-todos-outras-perdas');
+        if (master) master.checked = false;
+        atualizarContadorOutrasPerdas();
+    } catch (e) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: red; padding: 15px;">Erro ao consultar.</td></tr>';
+    }
+}
+
+function alternarTodasOutrasPerdas(master) {
+    document.querySelectorAll('.check-outra-perda').forEach(cb => { cb.checked = master.checked; });
+    atualizarContadorOutrasPerdas();
+}
+
+function atualizarContadorOutrasPerdas() {
+    const qtd = document.querySelectorAll('.check-outra-perda:checked').length;
+    const el = document.getElementById('contador-marcados-outras-perdas');
+    if (el) el.textContent = `${qtd} marcado(s)`;
+}
+
+async function salvarStatusOutrasPerdasLote(btn) {
+    const ids = Array.from(document.querySelectorAll('.check-outra-perda:checked')).map(cb => cb.dataset.id);
+    const status = document.getElementById('status-lote-outras-perdas').value;
+    if (ids.length === 0) return alert('Marque pelo menos uma caixa à esquerda.');
+    if (btn && btn.disabled) return;
+
+    if (btn) { btn.disabled = true; btn.textContent = 'Salvando...'; }
+    try {
+        const resp = await fetch('/atualizar_status_outras_perdas_lote', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids, status })
+        });
+        const res = await resp.json();
+        alert(res.mensagem || 'Atualizado.');
+        if (res.sucesso) consultarOutrasPerdas(true);
+    } catch (e) {
+        alert('Erro ao salvar marcação.');
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Salvar Marcação'; }
+    }
+}
+
+async function excluirOutraPerda(id) {
+    if (!confirm('Deseja excluir este registro?')) return;
+    const resp = await fetch('/excluir_outra_perda', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id })
+    });
+    const res = await resp.json();
+    alert(res.mensagem);
+    if (res.sucesso) consultarOutrasPerdas(true);
+}
+
+
+    
 
     
 async function excluirUsuarioPlanilha(idUsuario, loginUsuario) {
