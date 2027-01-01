@@ -1537,21 +1537,39 @@ def consultar_perdas():
     tipo_filtro = request.args.get('tipo', '').strip()
     perfil_filtro = request.args.get('perfil', '').strip()
 
+    if not data_inicio or not data_fim:
+        return jsonify({
+            'sucesso': False,
+            'mensagem': 'Data de início e fim são obrigatórias para consultar as perdas.'
+        }), 400
+
+    try:
+        datetime.strptime(data_inicio, '%Y-%m-%d')
+        datetime.strptime(data_fim, '%Y-%m-%d')
+    except ValueError:
+        return jsonify({
+            'sucesso': False,
+            'mensagem': 'Formato de data inválido. Use AAAA-MM-DD.'
+        }), 400
+
     try:
         gc = conectar_google_sheets()
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha_perdas = abrir_planilha_cache(NOME_PLANILHA_PERDAS)
+        planilha_perdas = abrir_planilha_cache(NOME_PLANILHA_PERDAS, gc=gc)
         try:
-            aba = planilha_perdas.worksheet('perdas_total')
+            aba = _executar_sheets_com_retry(
+                lambda: planilha_perdas.worksheet('perdas_total'),
+                tentativas=2,
+            )
         except gspread.exceptions.WorksheetNotFound:
             return jsonify({'sucesso': True, 'itens': [], 'totais': {}})
 
         todos_registos = []
-        registos = aba.get_all_records()
+        registos = _executar_sheets_com_retry(lambda: aba.get_all_records(), tentativas=2)
         for r in registos:
-            d = str(r.get('Data') or r.get('DATA') or '')
+            d = _normalizar_data_iso(r.get('Data') or r.get('DATA') or '') or str(r.get('Data') or r.get('DATA') or '').strip()
             t = str(r.get('Tipo de Perda') or r.get('TIPO DE PERDA') or '')
 
             raw_qtd = r.get('Qtd_Sistema') or r.get('QTD_SISTEMA') or r.get('Quantidade') or r.get('QUANTIDADE') or 0
@@ -1563,9 +1581,7 @@ def consultar_perdas():
 
             p = str(r.get('Perfil') or r.get('PERFIL') or 'Não')
 
-            if data_inicio and d < data_inicio:
-                continue
-            if data_fim and d > data_fim:
+            if not d or d < data_inicio or d > data_fim:
                 continue
             if tipo_filtro and t.lower() != tipo_filtro.lower():
                 continue
