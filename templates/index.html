@@ -1784,7 +1784,7 @@ function adicionarItemPerdaTemp() {
     }
 }
 
-function atualizarTabelaLotePerdas() {
+() {
     let tbody = document.querySelector('#tabela-lote-perdas tbody');
     if (!tbody) return;
     tbody.innerHTML = '';
@@ -2113,7 +2113,11 @@ function renderizarTabelaConsulta(itens) {
 }
 
     
+let adicionandoItemLista = false;
+
 async function adicionarItemLista() {
+    if (adicionandoItemLista) return;
+
     let codigoDigitado = inputCodigo.value.trim().toUpperCase();
     let qtdRaw = inputQtd.value.trim().replace(',', '.');
     let quantidade = parseFloat(qtdRaw);
@@ -2132,59 +2136,64 @@ async function adicionarItemLista() {
         return;
     }
 
-    // 1. Verifica repetição na lista atual da tela
-    let existente = itensSelecionados.find(
-        i => i.CODIGO.toUpperCase() === codigoDigitado && i.TIPO === tipoSelecionado
-    );
-    let qtdNaLista = existente ? Number(existente.QUANTIDADE || 0) : 0;
+    adicionandoItemLista = true;
+    try {
+        // 1. Verifica repetição na lista atual da tela
+        let existente = itensSelecionados.find(
+            i => i.CODIGO.toUpperCase() === codigoDigitado && i.TIPO === tipoSelecionado
+        );
+        let qtdNaLista = existente ? Number(existente.QUANTIDADE || 0) : 0;
 
-    // 2. Verifica repetição na planilha do dia (MOVIMENTACAO_NOMUS)
-    let infoPlanilha = { existe: false, ocorrencias: 0, saldo_planilha: 0, saldo_final: quantidade };
-    if (dataMov) {
-        try {
-            const resp = await fetch('/verificar_baixa_existente', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    data: dataMov,
-                    codigo: codigoDigitado,
-                    tipo: tipoSelecionado,
-                    quantidade: quantidade
-                })
-            });
-            const json = await resp.json();
-            if (json.sucesso) infoPlanilha = json;
-        } catch (err) {
-            console.error('Falha ao verificar duplicidade:', err);
+        // 2. Verifica repetição na planilha do dia (MOVIMENTACAO_NOMUS)
+        let infoPlanilha = { existe: false, ocorrencias: 0, saldo_planilha: 0, saldo_final: quantidade };
+        if (dataMov) {
+            try {
+                const resp = await fetch('/verificar_baixa_existente', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        data: dataMov,
+                        codigo: codigoDigitado,
+                        tipo: tipoSelecionado,
+                        quantidade: quantidade
+                    })
+                });
+                const json = await resp.json();
+                if (json.sucesso) infoPlanilha = json;
+            } catch (err) {
+                console.error('Falha ao verificar duplicidade:', err);
+            }
         }
-    }
 
-    const saldoPlanilha = Number(infoPlanilha.saldo_planilha || 0);
-    const saldoTotalPrevisto = Number((saldoPlanilha + qtdNaLista + quantidade).toFixed(4));
+        const saldoPlanilha = Number(infoPlanilha.saldo_planilha || 0);
+        const saldoTotalPrevisto = Number((saldoPlanilha + qtdNaLista + quantidade).toFixed(4));
 
-    if (existente || infoPlanilha.existe) {
-        const partes = [`Produto repetido: ${codigoDigitado} (${tipoSelecionado}).`];
-        if (existente) partes.push(`Na lista atual: ${qtdNaLista}`);
-        if (infoPlanilha.existe) {
-            partes.push(`Na planilha (${dataMov}): ${saldoPlanilha} (${infoPlanilha.ocorrencias} lançamento(s))`);
+        if (existente || infoPlanilha.existe) {
+            const partes = [`Produto repetido: ${codigoDigitado} (${tipoSelecionado}).`];
+            if (existente) partes.push(`Na lista atual: ${qtdNaLista}`);
+            if (infoPlanilha.existe) {
+                partes.push(`Na planilha (${dataMov}): ${saldoPlanilha} (${infoPlanilha.ocorrencias} lançamento(s))`);
+            }
+            partes.push(`Nova qtd: ${quantidade} → Total previsto: ${saldoTotalPrevisto}`);
+            partes.push('\nDeseja somar na lista mesmo assim?');
+
+            if (!confirm(partes.join('\n'))) return;
         }
-        partes.push(`Nova qtd: ${quantidade} → Total previsto: ${saldoTotalPrevisto}`);
-        partes.push('\nDeseja somar na lista mesmo assim?');
 
-        if (!confirm(partes.join('\n'))) return;
+        if (existente) {
+            existente.QUANTIDADE = Number((qtdNaLista + quantidade).toFixed(4));
+        } else {
+            itensSelecionados.push({ CODIGO: codigoDigitado, QUANTIDADE: quantidade, TIPO: tipoSelecionado });
+        }
+
+        inputCodigo.value = '';
+        inputQtd.value = '';
+        divResultados.innerHTML = '';
+        atualizarTabela();
+        inputCodigo.focus();
+    } finally {
+        adicionandoItemLista = false;
     }
-
-    if (existente) {
-        existente.QUANTIDADE = Number((qtdNaLista + quantidade).toFixed(4));
-    } else {
-        itensSelecionados.push({ CODIGO: codigoDigitado, QUANTIDADE: quantidade, TIPO: tipoSelecionado });
-    }
-
-    inputCodigo.value = '';
-    inputQtd.value = '';
-    divResultados.innerHTML = '';
-    atualizarTabela();
-    inputCodigo.focus();
 }
 
     function removerItem(codigo) {
@@ -3654,48 +3663,9 @@ async function carregarDadosBaguetes() {
 
 
 
-function atualizarTabelaLotePerdas() {
-    let tbody = document.querySelector('#tabela-lote-perdas tbody');
-    if (!tbody) return;
-    tbody.innerHTML = '';
-
-    if (listaPerdasTemp.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: #777; padding: 12px;">Nenhum item adicionado ao lote.</td></tr>';
-        return;
-    }
-
-    listaPerdasTemp.forEach((item, index) => {
-        let tr = document.createElement('tr');
-        tr.innerHTML = `
-            <td style="padding: 8px; border: 1px solid #ddd;">${item.data}</td>
-            <td style="padding: 8px; border: 1px solid #ddd;">${item.tipo}</td>
-            <td style="padding: 8px; border: 1px solid #ddd;">${Number(item.quantidade).toFixed(3)}</td>
-            <td style="padding: 8px; border: 1px solid #ddd;">${item.perfil}</td>
-            <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">
-                <button onclick="removerItemPerdaTemp(${index})" style="background: #dc3545; color: white; border: none; padding: 4px 8px; border-radius: 3px; cursor: pointer;">Excluir</button>
-            </td>
-        `;
-        tbody.appendChild(tr);
-    });
-}
 
 
 
-
-
-function alternarTodasOrdens(master) {
-    let checkboxes = document.querySelectorAll('.check-ordem-item');
-    checkboxes.forEach(cb => {
-        if (cb.checked !== master.checked) {
-            cb.checked = master.checked;
-            // Dispara o evento de alteração para salvar automaticamente na planilha de forma individual ou em lote
-            let idOrdem = cb.getAttribute('data-id');
-            if (idOrdem) {
-                atualizarStatusPlanilha(idOrdem, master.checked);
-            }
-        }
-    });
-}
 
 
 
