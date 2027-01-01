@@ -2262,53 +2262,7 @@ async function adicionarItemLista() {
         });
     }
 
-    async function salvarLote() {
-        let data = document.getElementById('data-lote').value;
-        let msgDiv = document.getElementById('mensagem');
-        let btnSalvar = document.querySelector('.btn-salvar');
-
-        if (!data || itensSelecionados.length === 0) {
-            msgDiv.className = 'erro';
-            msgDiv.textContent = 'Por favor, selecione uma data e adicione pelo menos um item à lista.';
-            msgDiv.style.display = 'block';
-            return;
-        }
-
-        btnSalvar.disabled = true;
-        btnSalvar.style.opacity = '0.6';
-        btnSalvar.style.cursor = 'not-allowed';
-        btnSalvar.textContent = 'A registar na planilha...';
-
-        try {
-            let resposta = await fetch('/salvar_lote', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ data: data, itens: itensSelecionados })
-            });
-            let resultado = await resposta.json();
-
-            msgDiv.style.display = 'block';
-            if (resultado.sucesso) {
-                msgDiv.className = 'sucesso';
-                msgDiv.textContent = resultado.mensagem;
-                itensSelecionados = [];
-                atualizarTabela();
-            } else {
-                msgDiv.className = 'erro';
-                msgDiv.textContent = resultado.mensagem;
-            }
-        } catch (err) {
-            msgDiv.className = 'erro';
-            msgDiv.textContent = 'Erro de comunicação com o servidor.';
-            msgDiv.style.display = 'block';
-        } finally {
-            btnSalvar.disabled = false;
-            btnSalvar.style.opacity = '1';
-            btnSalvar.style.cursor = 'pointer';
-            btnSalvar.textContent = 'Registar na Planilha do Google Sheets';
-        }
-    }
-
+ 
 
 
 
