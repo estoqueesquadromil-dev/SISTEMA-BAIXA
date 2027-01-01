@@ -3786,7 +3786,7 @@ async function enviarLiquidoBagueteParaPerdas(botaoEl) {
         const resposta = await fetch('/salvar_lote_perdas', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ itens: itensParaEnviar })
+            body: JSON.stringify({ data: dataDestino, itens: itensParaEnviar })
         });
         if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
         const resultado = await resposta.json();
