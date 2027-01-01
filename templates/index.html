@@ -1836,46 +1836,60 @@ function removerItemPerdaTemp(index) {
     atualizarTabelaLotePerdas();
 }
 
-async function salvarLotePerdasServidor(botaoEl) {
-    const botao = botaoEl || document.querySelector('.btn-salvar') || document.querySelector('button');
+let salvandoLote = false;
 
-    if (listaPerdasTemp.length === 0) {
-        alert('A lista está vazia! Adicione itens antes de salvar.');
+async function salvarLote() {
+    if (salvandoLote) return;
+
+    const data = document.getElementById('data-lote').value;
+    const msgDiv = document.getElementById('mensagem');
+    const btnSalvar = document.querySelector('.btn-salvar');
+
+    if (!data || itensSelecionados.length === 0) {
+        msgDiv.className = 'erro';
+        msgDiv.textContent = 'Por favor, selecione uma data e adicione pelo menos um item à lista.';
+        msgDiv.style.display = 'block';
         return;
     }
 
-    if (botao) {
-        botao.disabled = true;
-        botao.dataset.originalText = botao.innerText;
-        botao.innerText = 'A guardar...';
-    }
-
-    let dataPrincipal = listaPerdasTemp[0].data;
+    salvandoLote = true;
+    btnSalvar.disabled = true;
+    btnSalvar.style.opacity = '0.6';
+    btnSalvar.style.cursor = 'not-allowed';
+    btnSalvar.textContent = 'A registar na planilha...';
 
     try {
-        let resposta = await fetch('/salvar_lote_perdas', {
+        const resposta = await fetch('/salvar_lote', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ data: dataPrincipal, itens: listaPerdasTemp })
+            body: JSON.stringify({ data: data, itens: itensSelecionados })
         });
-        let resultado = await resposta.json();
+        if (!resposta.ok) {
+            throw new Error(`HTTP ${resposta.status}`);
+        }
+        const resultado = await resposta.json();
 
+        msgDiv.style.display = 'block';
         if (resultado.sucesso) {
-            alert(resultado.mensagem);
-            listaPerdasTemp = [];
-            atualizarTabelaLotePerdas();
-            consultarPerdasServidor();
+            msgDiv.className = 'sucesso';
+            msgDiv.textContent = resultado.mensagem;
+            itensSelecionados = [];
+            atualizarTabela();
         } else {
-            alert('Erro: ' + resultado.mensagem);
+            msgDiv.className = 'erro';
+            msgDiv.textContent = resultado.mensagem;
         }
     } catch (err) {
         console.error(err);
-        alert('Erro de comunicação com o servidor.');
+        msgDiv.className = 'erro';
+        msgDiv.textContent = 'Erro de comunicação com o servidor.';
+        msgDiv.style.display = 'block';
     } finally {
-        if (botao) {
-            botao.disabled = false;
-            botao.innerText = botao.dataset.originalText || 'Salvar Lista de Perdas';
-        }
+        salvandoLote = false;
+        btnSalvar.disabled = false;
+        btnSalvar.style.opacity = '1';
+        btnSalvar.style.cursor = 'pointer';
+        btnSalvar.textContent = 'Registar na Planilha do Google Sheets';
     }
 }
 
@@ -2081,7 +2095,7 @@ function processarValidacaoSucata() {
 
     
 function renderizarTabelaConsulta(itens) {
-    let tbody = document.querySelector('#tabela-consulta tbody');
+    const tbody = document.querySelector('#tabela-consulta tbody');
     if (!tbody) return;
 
     tbody.innerHTML = '';
@@ -2092,25 +2106,37 @@ function renderizarTabelaConsulta(itens) {
     }
 
     itens.forEach(item => {
-        let tr = document.createElement('tr');
-        tr.setAttribute('data-id', item.ID || '');
-        tr.setAttribute('data-data', item.Data || '');
-        
+        const tr = document.createElement('tr');
+        const idRaw = item.ID || '';
+        const dataRaw = item.Data || '';
+        const codRaw = item.Código || '';
+        const qtdNum = Number(item.Quantidade) || 0;
+        const tipoRaw = item.Tipo || '';
+        const statusRaw = item.Status || 'Não';
+
+        tr.setAttribute('data-id', idRaw);
+        tr.setAttribute('data-data', dataRaw);
+
+        const idAttr = escaparAttrJs(idRaw);
+        const dataAttr = escaparAttrJs(dataRaw);
+        const codAttr = escaparAttrJs(codRaw);
+
         tr.innerHTML = `
-            <td style="text-align: center;"><input type="checkbox" class="check-item" data-id="${item.ID || ''}"></td>
-            <td>${item.Data || ''}</td>
-            <td>${item.Código || ''}</td>
-            <td>${item.Quantidade || ''}</td>
-            <td>${item.Tipo || ''}</td>
-            <td>${item.Status || 'Não'}</td>
+            <td style="text-align: center;"><input type="checkbox" class="check-item" data-id="${escapeHtml(idRaw)}"></td>
+            <td>${escapeHtml(dataRaw)}</td>
+            <td>${escapeHtml(codRaw)}</td>
+            <td>${escapeHtml(item.Quantidade ?? '')}</td>
+            <td>${escapeHtml(tipoRaw)}</td>
+            <td>${escapeHtml(statusRaw)}</td>
             <td>
-                <button class="btn-editar" onclick="editarConsulta('${item.Data}', '${item.ID}', '${item.Código}', ${item.Quantidade})" style="background: #ffc107; border: none; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-weight: bold; margin-right: 4px;">Editar</button>
-                <button class="btn-excluir" onclick="excluirConsulta('${item.Data}', '${item.ID}', '${item.Código}')" style="background: #dc3545; color: white; border: none; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-weight: bold;">Excluir</button>
+                <button class="btn-editar" onclick="editarConsulta('${dataAttr}', '${idAttr}', '${codAttr}', ${qtdNum})" style="background: #ffc107; border: none; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-weight: bold; margin-right: 4px;">Editar</button>
+                <button class="btn-excluir" onclick="excluirConsulta('${dataAttr}', '${idAttr}', '${codAttr}')" style="background: #dc3545; color: white; border: none; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-weight: bold;">Excluir</button>
             </td>
         `;
         tbody.appendChild(tr);
     });
 }
+
 
     
 let adicionandoItemLista = false;
@@ -2287,45 +2313,52 @@ async function adicionarItemLista() {
 
 
 
+let consultandoBaixas = false;
+
 async function consultarBaixas() {
-    let dataInicio = document.getElementById('data-inicio-consulta').value;
-    let dataFim = document.getElementById('data-fim-consulta').value;
-    let tbody = document.querySelector('#tabela-consulta tbody');
-    let msgDiv = document.getElementById('mensagem-consulta');
-    let contadorBadge = document.getElementById('contador-ordens');
-    let painelLote = document.getElementById('painel-lote');
+    if (consultandoBaixas) return;
+
+    const dataInicio = document.getElementById('data-inicio-consulta').value;
+    const dataFim = document.getElementById('data-fim-consulta').value;
+    const tbody = document.querySelector('#tabela-consulta tbody');
+    const msgDiv = document.getElementById('mensagem-consulta');
+    const contadorBadge = document.getElementById('contador-ordens');
+    const painelLote = document.getElementById('painel-lote');
 
     if (!dataInicio || !dataFim) {
         alert('Selecione a Data Início e a Data Fim para pesquisar.');
         return;
     }
 
+    consultandoBaixas = true;
     tbody.innerHTML = '<tr><td colspan="7" style="text-align: center;">A pesquisar...</td></tr>';
     if (msgDiv) msgDiv.textContent = '';
     if (contadorBadge) contadorBadge.style.display = 'none';
     if (painelLote) painelLote.style.display = 'none';
-    let checkTodos = document.getElementById('check-todos');
+    const checkTodos = document.getElementById('check-todos');
     if (checkTodos) checkTodos.checked = false;
 
     try {
-        let resposta = await fetch(`/consultar_movimentacao?inicio=${dataInicio}&fim=${dataFim}`);
-        let resultado = await resposta.json();
+        const url = `/consultar_movimentacao?inicio=${encodeURIComponent(dataInicio)}&fim=${encodeURIComponent(dataFim)}`;
+        const resposta = await fetch(url);
+        if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
+        const resultado = await resposta.json();
 
         if (!resultado.sucesso || !resultado.itens || resultado.itens.length === 0) {
-            if (msgDiv) msgDiv.textContent = resultado.mensagem || "Nenhum registo encontrado.";
+            if (msgDiv) msgDiv.textContent = resultado.mensagem || 'Nenhum registo encontrado.';
             tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: #777;">Nenhum item registado neste período.</td></tr>';
             listaItensConsultaAtual = [];
             return;
         }
 
         listaItensConsultaAtual = resultado.itens;
-        
         renderizarTabelaConsulta(listaItensConsultaAtual);
         filtrarTabelaConsulta();
-
     } catch (err) {
         console.error(err);
         tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: red;">Erro ao comunicar com o servidor.</td></tr>';
+    } finally {
+        consultandoBaixas = false;
     }
 }
 
@@ -2468,50 +2501,65 @@ async function aplicarStatusEmMassa() {
 
     
     
+let processandoAcaoConsulta = false;
+
 async function excluirConsulta(data, rowId, codigo) {
-        if (!confirm(`Tem a certeza que deseja excluir o produto ${codigo} do registo do dia ${data}?`)) return;
+    if (processandoAcaoConsulta) return;
+    if (!confirm(`Tem a certeza que deseja excluir o produto ${codigo} do registo do dia ${data}?`)) return;
 
-        try {
-            let resposta = await fetch('/excluir_movimentacao', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ data: data, id: rowId })
-            });
-            let resultado = await resposta.json();
-            alert(resultado.mensagem);
-            if (resultado.sucesso) {
-                consultarBaixas();
-            }
-        } catch (err) {
-            alert('Erro de comunicação com o servidor.');
+    processandoAcaoConsulta = true;
+    try {
+        const resposta = await fetch('/excluir_movimentacao', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ data: data, id: rowId })
+        });
+        if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
+        const resultado = await resposta.json();
+        alert(resultado.mensagem);
+        if (resultado.sucesso) {
+            await consultarBaixas();
         }
+    } catch (err) {
+        console.error(err);
+        alert('Erro de comunicação com o servidor.');
+    } finally {
+        processandoAcaoConsulta = false;
+    }
+}
+
+async function editarConsulta(data, rowId, codigo, qtdAtual) {
+    if (processandoAcaoConsulta) return;
+    const novaQtd = prompt(`Editar quantidade para o produto ${codigo}:`, qtdAtual);
+    if (novaQtd === null) return;
+
+    const qtdNum = parseInt(novaQtd, 10);
+    if (isNaN(qtdNum) || qtdNum <= 0) {
+        alert('Quantidade inválida.');
+        return;
     }
 
-    async function editarConsulta(data, rowId, codigo, qtdAtual) {
-        let novaQtd = prompt(`Editar quantidade para o produto ${codigo}:`, qtdAtual);
-        if (novaQtd === null) return;
-        
-        let qtdNum = parseInt(novaQtd);
-        if (isNaN(qtdNum) || qtdNum <= 0) {
-            alert('Quantidade inválida.');
-            return;
+    processandoAcaoConsulta = true;
+    try {
+        const resposta = await fetch('/editar_movimentacao', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ data: data, id: rowId, quantidade: qtdNum })
+        });
+        if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
+        const resultado = await resposta.json();
+        alert(resultado.mensagem);
+        if (resultado.sucesso) {
+            await consultarBaixas();
         }
-
-        try {
-            let resposta = await fetch('/editar_movimentacao', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ data: data, id: rowId, quantidade: qtdNum })
-            });
-            let resultado = await resposta.json();
-            alert(resultado.mensagem);
-            if (resultado.sucesso) {
-                consultarBaixas();
-            }
-        } catch (err) {
-            alert('Erro de comunicação com o servidor.');
-        }
+    } catch (err) {
+        console.error(err);
+        alert('Erro de comunicação com o servidor.');
+    } finally {
+        processandoAcaoConsulta = false;
     }
+}
+
 
 
     
@@ -2584,68 +2632,47 @@ async function carregarInventario() {
     
 
 function filtrarTabelaInventario() {
-    let tbody = document.querySelector('#tabela-inventario tbody');
+    const tbody = document.querySelector('#tabela-inventario tbody');
     if (!tbody) return;
 
-    let classificacaoFiltro = document.getElementById('filtro-classificacao-inv').value.toLowerCase();
-    let inventarioFeitoFiltro = document.getElementById('filtro-status-inv').value.toLowerCase();
-    let statusErpFiltro = document.getElementById('filtro-status-erp-inv') ? document.getElementById('filtro-status-erp-inv').value.toLowerCase() : 'todos';
-    let elCheckIve = document.getElementById('filtro-ive-check');
-    let apenasIveMarcado = elCheckIve ? elCheckIve.checked : false;
+    const classificacaoFiltro = document.getElementById('filtro-classificacao-inv').value.toLowerCase();
+    const inventarioFeitoFiltro = document.getElementById('filtro-status-inv').value.toLowerCase();
+    const statusErpFiltro = document.getElementById('filtro-status-erp-inv') ? document.getElementById('filtro-status-erp-inv').value.toLowerCase() : 'todos';
+    const elCheckIve = document.getElementById('filtro-ive-check');
+    const apenasIveMarcado = elCheckIve ? elCheckIve.checked : false;
 
     tbody.innerHTML = '';
 
-    let itensFiltrados = dadosInventarioCache.filter(item => {
-        let statusFeito = (item.InventarioFeito || 'não').trim().toLowerCase();
-        
-        let valIve = item.IVE !== undefined ? item.IVE : item.ive;
-        let ivestatus = (valIve === true || valIve === 'Sim' || valIve === 'sim' || valIve === 'SIM' || valIve === 'TRUE');
+    const itensFiltrados = dadosInventarioCache.filter(item => {
+        const statusFeito = (item.InventarioFeito || 'não').trim().toLowerCase();
 
-        let tipoBaixaLower = (item.Tipo || '').toLowerCase();
-        let isSucata = tipoBaixaLower.includes('sucata') || tipoBaixaLower.includes('aproveitamento');
-        let isAjusteEntrada = tipoBaixaLower.includes('ajuste entrada');
+        const valIve = item.IVE !== undefined ? item.IVE : item.ive;
+        const ivestatus = (valIve === true || valIve === 'Sim' || valIve === 'sim' || valIve === 'SIM' || valIve === 'TRUE');
 
-        let classificacaoItem = (item.Classificacao || ((isSucata || isAjusteEntrada) ? 'Entrada' : 'Baixa')).trim().toLowerCase();
+        const tipoBaixaLower = (item.Tipo || '').toLowerCase();
+        const isSucata = tipoBaixaLower.includes('sucata') || tipoBaixaLower.includes('aproveitamento');
+        const isAjusteEntrada = tipoBaixaLower.includes('ajuste entrada');
 
-        // Pega o status ERP do item (seja da propriedade do objeto ou formatada)
-        let statusErpTexto = (item.Status_ERP || item.StatusERP || '').toLowerCase();
+        const classificacaoItem = (item.Classificacao || ((isSucata || isAjusteEntrada) ? 'Entrada' : 'Baixa')).trim().toLowerCase();
+        const statusErpTexto = (item.Status_ERP || item.StatusERP || '').toLowerCase();
 
-        // Filtro por Classificação
         if (classificacaoFiltro !== 'todos' && classificacaoFiltro !== 'todas' && classificacaoFiltro !== '') {
-            if (classificacaoItem !== classificacaoFiltro) {
-                return false;
-            }
+            if (classificacaoItem !== classificacaoFiltro) return false;
         }
+        if (inventarioFeitoFiltro === 'sim' && statusFeito !== 'sim') return false;
+        if (inventarioFeitoFiltro === 'não' && statusFeito === 'sim') return false;
 
-        // Filtro por Inventário Feito
-        if (inventarioFeitoFiltro === 'sim' && statusFeito !== 'sim') {
-            return false;
-        }
-        if (inventarioFeitoFiltro === 'não' && statusFeito === 'sim') {
-            return false;
-        }
-
-        // Filtro por Status ERP (Suficiente / Insuficiente)
         if (statusErpFiltro !== 'todos') {
-            if (statusErpFiltro === 'suficiente' && !statusErpTexto.includes('suficiente')) {
-                return false;
-            }
-            if (statusErpFiltro === 'insuficiente' && !statusErpTexto.includes('insuficiente')) {
-                return false;
-            }
+            if (statusErpFiltro === 'suficiente' && !statusErpTexto.includes('suficiente')) return false;
+            if (statusErpFiltro === 'insuficiente' && !statusErpTexto.includes('insuficiente')) return false;
         }
-
-        // Filtro IVE
-        if (apenasIveMarcado && !ivestatus) {
-            return false;
-        }
+        if (apenasIveMarcado && !ivestatus) return false;
 
         return true;
     });
 
-    let totalFaltam = dadosInventarioCache.filter(item => (item.InventarioFeito || 'Não').trim().toLowerCase() !== 'sim').length;
-
-    let badgeFaltam = document.getElementById('contador-inventario-faltam');
+    const totalFaltam = dadosInventarioCache.filter(item => (item.InventarioFeito || 'Não').trim().toLowerCase() !== 'sim').length;
+    const badgeFaltam = document.getElementById('contador-inventario-faltam');
     if (badgeFaltam) {
         badgeFaltam.textContent = `Faltam fazer: ${totalFaltam} inventários`;
     }
@@ -2655,62 +2682,64 @@ function filtrarTabelaInventario() {
         return;
     }
 
-    // Contagem de códigos duplicados na listagem
-    let contagemCodigos = {};
+    const contagemCodigos = {};
     itensFiltrados.forEach(item => {
-        let cod = String(item.Codigo || '').trim().toUpperCase();
-        if (cod) {
-            contagemCodigos[cod] = (contagemCodigos[cod] || 0) + 1;
-        }
+        const cod = String(item.Codigo || '').trim().toUpperCase();
+        if (cod) contagemCodigos[cod] = (contagemCodigos[cod] || 0) + 1;
     });
 
-    itensFiltrados.forEach((item, index) => {
-        let tr = document.createElement('tr');
-        let valIve = item.IVE !== undefined ? item.IVE : item.ive;
-        let isCheckedIve = (valIve === true || valIve === 'Sim' || valIve === 'sim' || valIve === 'SIM' || valIve === 'TRUE') ? 'checked' : '';
+    itensFiltrados.forEach(item => {
+        const tr = document.createElement('tr');
+        const valIve = item.IVE !== undefined ? item.IVE : item.ive;
+        const isCheckedIve = (valIve === true || valIve === 'Sim' || valIve === 'sim' || valIve === 'SIM' || valIve === 'TRUE') ? 'checked' : '';
 
-        let statusErpTexto = item.Status_ERP || item.StatusERP || '';
-        
+        const statusErpTexto = item.Status_ERP || item.StatusERP || '';
         let conteudoSaldoErp = '-';
         if (statusErpTexto) {
             let corStatusErp = '#6c757d';
             if (statusErpTexto.includes('Insuficiente')) corStatusErp = '#dc3545';
             else if (statusErpTexto.includes('Suficiente')) corStatusErp = '#28a745';
-            conteudoSaldoErp = `<span style="color: ${corStatusErp}; font-weight: bold;">${statusErpTexto}</span>`;
+            conteudoSaldoErp = `<span style="color: ${corStatusErp}; font-weight: bold;">${escapeHtml(statusErpTexto)}</span>`;
         } else if (item.Saldo_ERP !== undefined && item.Saldo_ERP !== null && item.Saldo_ERP !== '') {
-            conteudoSaldoErp = `<strong>${item.Saldo_ERP}</strong>`;
+            conteudoSaldoErp = `<strong>${escapeHtml(item.Saldo_ERP)}</strong>`;
         }
 
-        let tipoBaixaLower = (item.Tipo || '').toLowerCase();
-        let isSucata = tipoBaixaLower.includes('sucata') || tipoBaixaLower.includes('aproveitamento');
-        let isAjusteEntrada = tipoBaixaLower.includes('ajuste entrada');
-        let classificacaoItem = item.Classificacao || ((isSucata || isAjusteEntrada) ? 'Entrada' : 'Baixa');
+        const tipoBaixaLower = (item.Tipo || '').toLowerCase();
+        const isSucata = tipoBaixaLower.includes('sucata') || tipoBaixaLower.includes('aproveitamento');
+        const isAjusteEntrada = tipoBaixaLower.includes('ajuste entrada');
+        const classificacaoItem = item.Classificacao || ((isSucata || isAjusteEntrada) ? 'Entrada' : 'Baixa');
 
-        let codigoItem = item.Codigo || '';
-        let codChave = String(codigoItem).trim().toUpperCase();
-        let eRepetido = contagemCodigos[codChave] > 1;
-        let estiloCodigo = eRepetido ? 'color: #dc3545; font-weight: bold; background-color: #f8d7da;' : 'font-weight: bold;';
+        const codigoItem = item.Codigo || '';
+        const codChave = String(codigoItem).trim().toUpperCase();
+        const eRepetido = contagemCodigos[codChave] > 1;
+        const estiloCodigo = eRepetido ? 'color: #dc3545; font-weight: bold; background-color: #f8d7da;' : 'font-weight: bold;';
+
+        const abaRaw = item.Aba || '';
+        const linhaRaw = item.Linha || '';
+        const abaAttr = escaparAttrJs(abaRaw);
+        const linhaAttr = escaparAttrJs(linhaRaw);
+        const feitoSim = (item.InventarioFeito || 'Não').trim().toLowerCase() === 'sim';
 
         tr.innerHTML = `
             <td style="text-align: center;">
-                <input type="checkbox" class="check-item-inventario" data-aba="${item.Aba || ''}" data-linha="${item.Linha || ''}" style="width: 18px; height: 18px; cursor: pointer;">
+                <input type="checkbox" class="check-item-inventario" data-aba="${escapeHtml(abaRaw)}" data-linha="${escapeHtml(linhaRaw)}" style="width: 18px; height: 18px; cursor: pointer;">
             </td>
-            <td>${item.Data || ''}</td>
+            <td>${escapeHtml(item.Data || '')}</td>
             <td style="${estiloCodigo}">
-                ${codigoItem} ${eRepetido ? '<span style="font-size: 0.75rem; background-color: #dc3545; color: white; padding: 1px 4px; border-radius: 3px; margin-left: 4px;">Repetido</span>' : ''}
+                ${escapeHtml(codigoItem)} ${eRepetido ? '<span style="font-size: 0.75rem; background-color: #dc3545; color: white; padding: 1px 4px; border-radius: 3px; margin-left: 4px;">Repetido</span>' : ''}
             </td>
-            <td>${item.Quantidade || ''}</td>
-            <td>${item.Tipo || ''}</td>
-            <td>${classificacaoItem}</td>
+            <td>${escapeHtml(item.Quantidade || '')}</td>
+            <td>${escapeHtml(item.Tipo || '')}</td>
+            <td>${escapeHtml(classificacaoItem)}</td>
             <td>${conteudoSaldoErp}</td>
             <td style="text-align: center;">
-                <select class="form-control form-control-sm status-inventario" data-aba="${item.Aba || ''}" data-linha="${item.Linha || ''}" onchange="atualizarStatusInventario(this, '${item.Aba || ''}', ${item.Linha || ''})" style="color: ${(item.InventarioFeito || 'Não').trim().toLowerCase() === 'sim' ? 'green' : 'red'}; font-weight: bold;">
-                    <option value="Não" ${(item.InventarioFeito || 'Não').trim().toLowerCase() !== 'sim' ? 'selected' : ''} style="color: red;">Não</option>
-                    <option value="Sim" ${(item.InventarioFeito || 'Não').trim().toLowerCase() === 'sim' ? 'selected' : ''} style="color: green;">Sim</option>
+                <select class="form-control form-control-sm status-inventario" data-aba="${escapeHtml(abaRaw)}" data-linha="${escapeHtml(linhaRaw)}" onchange="atualizarStatusInventario(this, '${abaAttr}', '${linhaAttr}')" style="color: ${feitoSim ? 'green' : 'red'}; font-weight: bold;">
+                    <option value="Não" ${!feitoSim ? 'selected' : ''} style="color: red;">Não</option>
+                    <option value="Sim" ${feitoSim ? 'selected' : ''} style="color: green;">Sim</option>
                 </select>
             </td>
             <td style="text-align: center;">
-                <input type="checkbox" ${isCheckedIve} onchange="atualizarIveServidor(this, '${item.Aba || ''}', ${item.Linha || ''})" style="width: 18px; height: 18px; cursor: pointer;">
+                <input type="checkbox" ${isCheckedIve} onchange="atualizarIveServidor(this, '${abaAttr}', '${linhaAttr}')" style="width: 18px; height: 18px; cursor: pointer;">
             </td>
         `;
         tbody.appendChild(tr);
@@ -4071,13 +4100,14 @@ async function salvarEtiquetasPlanilha() {
 
 // Carrega os dados salvos da aba 'etiqueta' da planilha (ignorando a coluna ID na exibição)
 async function carregarEtiquetasPlanilha() {
-    let tbody = document.querySelector('#tabela-itens-etiqueta tbody');
+    const tbody = document.querySelector('#tabela-itens-etiqueta tbody');
     if (!tbody) return;
     tbody.innerHTML = '<tr><td colspan="4" style="text-align: center;">A carregar da planilha...</td></tr>';
 
     try {
-        let resposta = await fetch('/consultar_etiquetas');
-        let resultado = await resposta.json();
+        const resposta = await fetch('/consultar_etiquetas');
+        if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
+        const resultado = await resposta.json();
 
         if (!resultado.sucesso || !resultado.itens || resultado.itens.length === 0) {
             tbody.innerHTML = '<tr><td colspan="4" style="text-align: center; color: #777;">Nenhuma etiqueta salva na planilha.</td></tr>';
@@ -4086,14 +4116,14 @@ async function carregarEtiquetasPlanilha() {
 
         tbody.innerHTML = '';
         resultado.itens.forEach(item => {
-            let tr = document.createElement('tr');
-            // O ID é guardado no atributo data-id mas não aparece visualmente na tabela
+            const tr = document.createElement('tr');
+            const idAttr = escaparAttrJs(item.id);
             tr.innerHTML = `
-                <td><strong>${item.codigo}</strong></td>
-                <td>${item.descricao}</td>
-                <td>${item.quantidade}</td>
+                <td><strong>${escapeHtml(item.codigo)}</strong></td>
+                <td>${escapeHtml(item.descricao)}</td>
+                <td>${escapeHtml(item.quantidade)}</td>
                 <td>
-                    <button class="btn-acao btn-excluir" onclick="excluirEtiquetaPlanilha('${item.id}')">Excluir</button>
+                    <button class="btn-acao btn-excluir" onclick="excluirEtiquetaPlanilha('${idAttr}')">Excluir</button>
                 </td>
             `;
             tbody.appendChild(tr);
@@ -4486,26 +4516,29 @@ async function salvarLoteAcessorios() {
 
     
 async function carregarDadosAcessorios() {
-    let inicio = document.getElementById('filtro-inicio-acessorios').value;
-    let fim = document.getElementById('filtro-fim-acessorios').value;
-    let filtroCodigo = document.getElementById('filtro-codigo-acessorios').value.trim().toLowerCase();
-    let filtroTipo = document.getElementById('filtro-tipo-acessorios').value;
-    let filtroStatus = document.getElementById('filtro-status-acessorios').value;
-    
-    let tbody = document.querySelector('#tabela-consulta-acessorios tbody');
+    const inicio = document.getElementById('filtro-inicio-acessorios').value;
+    const fim = document.getElementById('filtro-fim-acessorios').value;
+    const filtroCodigo = document.getElementById('filtro-codigo-acessorios').value.trim().toLowerCase();
+    const filtroTipo = document.getElementById('filtro-tipo-acessorios').value;
+    const filtroStatus = document.getElementById('filtro-status-acessorios').value;
+
+    const tbody = document.querySelector('#tabela-consulta-acessorios tbody');
     tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;">Carregando...</td></tr>';
 
     try {
-        let res = await fetch(`/consultar_acessorios?inicio=${inicio}&fim=${fim}`);
-        let r = await res.json();
+        const url = `/consultar_acessorios?inicio=${encodeURIComponent(inicio)}&fim=${encodeURIComponent(fim)}`;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const r = await res.json();
+
         tbody.innerHTML = '';
-        if (!r.sucesso || r.itens.length === 0) {
+        if (!r.sucesso || !r.itens || r.itens.length === 0) {
             tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;">Nenhum registo encontrado.</td></tr>';
             return;
         }
 
-        let itensFiltrados = r.itens.filter(item => {
-            if (filtroCodigo && !item.codigo.toLowerCase().includes(filtroCodigo)) return false;
+        const itensFiltrados = r.itens.filter(item => {
+            if (filtroCodigo && !String(item.codigo || '').toLowerCase().includes(filtroCodigo)) return false;
             if (filtroTipo !== 'TODOS' && item.tipo !== filtroTipo) return false;
             if (filtroStatus !== 'TODOS' && item.status !== filtroStatus) return false;
             return true;
@@ -4517,21 +4550,28 @@ async function carregarDadosAcessorios() {
         }
 
         itensFiltrados.forEach(item => {
-            let tr = document.createElement('tr');
+            const tr = document.createElement('tr');
+            const dataAttr = escaparAttrJs(item.data);
+            const idAttr = escaparAttrJs(item.id);
+            const qtdNum = Number(item.quantidade) || 0;
+
             tr.innerHTML = `
-                <td style="text-align: center;"><input type="checkbox" class="check-item-acessorios" data-id="${item.id}" data-data="${item.data}"></td>
-                <td>${item.data}</td>
-                <td><strong>${item.codigo}</strong></td>
-                <td>${item.quantidade}</td>
-                <td>${item.tipo}</td>
-                <td><strong>${item.status}</strong></td>
+                <td style="text-align: center;"><input type="checkbox" class="check-item-acessorios" data-id="${escapeHtml(item.id)}" data-data="${escapeHtml(item.data)}"></td>
+                <td>${escapeHtml(item.data)}</td>
+                <td><strong>${escapeHtml(item.codigo)}</strong></td>
+                <td>${escapeHtml(item.quantidade)}</td>
+                <td>${escapeHtml(item.tipo)}</td>
+                <td><strong>${escapeHtml(item.status)}</strong></td>
                 <td>
-                    <button class="btn-acao" style="background:#0275d8; color:white; border:none; padding:4px 8px; border-radius:4px; margin-right:4px;" onclick="editarAcessorioPlanilha('${item.data}', '${item.id}', ${item.quantidade})">Editar</button>
-                    <button class="btn-acao btn-excluir" onclick="excluirAcessorio('${item.data}', '${item.id}')">Excluir</button>
+                    <button class="btn-acao" style="background:#0275d8; color:white; border:none; padding:4px 8px; border-radius:4px; margin-right:4px;" onclick="editarAcessorioPlanilha('${dataAttr}', '${idAttr}', ${qtdNum})">Editar</button>
+                    <button class="btn-acao btn-excluir" onclick="excluirAcessorio('${dataAttr}', '${idAttr}')">Excluir</button>
                 </td>`;
             tbody.appendChild(tr);
         });
-    } catch (e) { tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:red;">Erro ao carregar.</td></tr>'; }
+    } catch (e) {
+        console.error(e);
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:red;">Erro ao carregar.</td></tr>';
+    }
 }
 
 
@@ -4666,77 +4706,85 @@ function configurarAutocompleteRec(inputId, resId) {
     });
 }
 
-// Função de salvamento com bloqueio visual do botão
-async function salvarMovimentoRecebimento(tipoMov, dataId, resId, inputId, qtdId, btnElemento) {
-    let dataLote = document.getElementById(dataId).value;
-    let codigo = document.getElementById(inputId).value.trim();
-    let quantidade = document.getElementById(qtdId).value;
+let processandoRecebimento = false;
 
-    if(!dataLote) {
+async function salvarMovimentoRecebimento(tipoMov, dataId, resId, inputId, qtdId, btnElemento) {
+    if (processandoRecebimento || (btnElemento && btnElemento.disabled)) return;
+
+    const dataLote = document.getElementById(dataId).value;
+    const codigo = document.getElementById(inputId).value.trim();
+    const quantidade = document.getElementById(qtdId).value;
+
+    if (!dataLote) {
         alert('Por favor, selecione a data.');
         return;
     }
-
-    if(!codigo) {
+    if (!codigo) {
         alert('Informe o código do produto.');
         return;
     }
 
-    // --- BLOQUEIO VISUAL DO BOTÃO ---
-    let textoOriginal = btnElemento.innerHTML;
-    btnElemento.disabled = true;
-    btnElemento.style.opacity = '0.5'; // Deixa a cor bem mais clara
-    btnElemento.style.cursor = 'not-allowed';
-    btnElemento.innerHTML = '⏳ Salvando...';
+    const textoOriginal = btnElemento ? btnElemento.innerHTML : '';
+    processandoRecebimento = true;
+    if (btnElemento) {
+        btnElemento.disabled = true;
+        btnElemento.style.opacity = '0.5';
+        btnElemento.style.cursor = 'not-allowed';
+        btnElemento.innerHTML = '⏳ Salvando...';
+    }
 
     try {
-        let res = await fetch('/salvar_recebimento', {
+        const res = await fetch('/salvar_recebimento', {
             method: 'POST',
-            headers: {'Content-Type': 'application/json'},
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ data: dataLote, tipo_mov: tipoMov, codigo: codigo, quantidade: quantidade })
         });
-        let r = await res.json();
-        
-        if(r.sucesso) {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const r = await res.json();
+
+        if (r.sucesso) {
             alert(r.mensagem);
             document.getElementById(inputId).value = '';
             document.getElementById(qtdId).value = '1';
-            carregarDadosRecebimento();
+            await carregarDadosRecebimento();
         } else {
             alert(r.mensagem);
         }
-    } catch(e) { 
-        alert('Erro de comunicação ao salvar.'); 
+    } catch (e) {
+        console.error(e);
+        alert('Erro de comunicação ao salvar.');
     } finally {
-        // --- RESTAURAR BOTÃO ---
-        btnElemento.disabled = false;
-        btnElemento.style.opacity = '1'; // Cor volta ao normal
-        btnElemento.style.cursor = 'pointer';
-        btnElemento.innerHTML = textoOriginal;
+        processandoRecebimento = false;
+        if (btnElemento) {
+            btnElemento.disabled = false;
+            btnElemento.style.opacity = '1';
+            btnElemento.style.cursor = 'pointer';
+            btnElemento.innerHTML = textoOriginal;
+        }
     }
 }
-
     
 
 async function carregarDadosRecebimento() {
-    let inicio = document.getElementById('filtro-inicio-rec').value;
-    let fim = document.getElementById('filtro-fim-rec').value;
-    let filtroCodigo = document.getElementById('filtro-codigo-rec') ? document.getElementById('filtro-codigo-rec').value.trim().toLowerCase() : '';
-    
-    if(!inicio || !fim) return;
+    const inicio = document.getElementById('filtro-inicio-rec').value;
+    const fim = document.getElementById('filtro-fim-rec').value;
+    const filtroCodigo = document.getElementById('filtro-codigo-rec') ? document.getElementById('filtro-codigo-rec').value.trim().toLowerCase() : '';
+
+    if (!inicio || !fim) return;
 
     try {
-        let res = await fetch(`/consultar_recebimento?inicio=${inicio}&fim=${fim}`);
-        let r = await res.json();
-        
-        if(!r.sucesso) return;
+        const url = `/consultar_recebimento?inicio=${encodeURIComponent(inicio)}&fim=${encodeURIComponent(fim)}`;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const r = await res.json();
 
-        // 1. Tabela de Saldo Global (Exibe o acumulado total de tudo, sem depender do filtro de datas)
-        let tbodySaldos = document.querySelector('#tabela-saldos-rec tbody');
+        if (!r.sucesso) return;
+
+        const tbodySaldos = document.querySelector('#tabela-saldos-rec tbody');
         if (tbodySaldos) {
             tbodySaldos.innerHTML = '';
-            let saldosFiltrados = r.saldos.filter(s => {
-                if (filtroCodigo && !s.codigo.toLowerCase().includes(filtroCodigo) && !s.descricao.toLowerCase().includes(filtroCodigo)) {
+            const saldosFiltrados = (r.saldos || []).filter(s => {
+                if (filtroCodigo && !String(s.codigo || '').toLowerCase().includes(filtroCodigo) && !String(s.descricao || '').toLowerCase().includes(filtroCodigo)) {
                     return false;
                 }
                 return true;
@@ -4746,102 +4794,123 @@ async function carregarDadosRecebimento() {
                 tbodySaldos.innerHTML = '<tr><td colspan="3" style="text-align: center; color: #777;">Nenhum saldo encontrado.</td></tr>';
             } else {
                 saldosFiltrados.forEach(s => {
-                    let cor = s.saldo < 0 ? 'color: #dc3545; font-weight: bold;' : 'font-weight: bold;';
-                    let tr = document.createElement('tr');
-                    tr.innerHTML = `<td><strong>${s.codigo}</strong></td><td>${s.descricao}</td><td style="${cor}">${s.saldo}</td>`;
+                    const cor = Number(s.saldo) < 0 ? 'color: #dc3545; font-weight: bold;' : 'font-weight: bold;';
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td><strong>${escapeHtml(s.codigo)}</strong></td><td>${escapeHtml(s.descricao)}</td><td style="${cor}">${escapeHtml(s.saldo)}</td>`;
                     tbodySaldos.appendChild(tr);
                 });
             }
         }
 
-        // 2. Tabela de Entradas (Respeita o filtro de período)
-        let tbodyEntradas = document.querySelector('#tabela-entradas-rec tbody');
+        const tbodyEntradas = document.querySelector('#tabela-entradas-rec tbody');
         if (tbodyEntradas) {
             tbodyEntradas.innerHTML = '';
-            let entradasFiltradas = r.entradas.filter(e => !filtroCodigo || e.codigo.toLowerCase().includes(filtroCodigo));
-            
+            const entradasFiltradas = (r.entradas || []).filter(e => !filtroCodigo || String(e.codigo || '').toLowerCase().includes(filtroCodigo));
+
             if (entradasFiltradas.length === 0) {
                 tbodyEntradas.innerHTML = '<tr><td colspan="4" style="text-align: center; color: #777;">Nenhuma entrada no período.</td></tr>';
             } else {
                 entradasFiltradas.forEach(e => {
-                    let tr = document.createElement('tr');
-                    tr.innerHTML = `<td>${e.data}</td><td><strong>${e.codigo}</strong></td><td>${e.quantidade}</td>
+                    const abaAttr = escaparAttrJs(e.aba);
+                    const idAttr = escaparAttrJs(e.id);
+                    const qtdNum = Number(e.quantidade) || 0;
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td>${escapeHtml(e.data)}</td><td><strong>${escapeHtml(e.codigo)}</strong></td><td>${escapeHtml(e.quantidade)}</td>
                     <td>
-                        <button class="btn-acao btn-editar" onclick="editarRec('${e.aba}', '${e.id}', ${e.quantidade})">Editar</button>
-                        <button class="btn-acao btn-excluir" onclick="excluirRec('${e.aba}', '${e.id}')">Excluir</button>
+                        <button class="btn-acao btn-editar" onclick="editarRec('${abaAttr}', '${idAttr}', ${qtdNum})">Editar</button>
+                        <button class="btn-acao btn-excluir" onclick="excluirRec('${abaAttr}', '${idAttr}')">Excluir</button>
                     </td>`;
                     tbodyEntradas.appendChild(tr);
                 });
             }
         }
 
-        // 3. Tabela de Saídas (Respeita o filtro de período)
-        let tbodySaidas = document.querySelector('#tabela-saidas-rec tbody');
+        const tbodySaidas = document.querySelector('#tabela-saidas-rec tbody');
         if (tbodySaidas) {
             tbodySaidas.innerHTML = '';
-            let saidasFiltradas = r.saidas.filter(s => !filtroCodigo || s.codigo.toLowerCase().includes(filtroCodigo));
+            const saidasFiltradas = (r.saidas || []).filter(s => !filtroCodigo || String(s.codigo || '').toLowerCase().includes(filtroCodigo));
 
             if (saidasFiltradas.length === 0) {
                 tbodySaidas.innerHTML = '<tr><td colspan="4" style="text-align: center; color: #777;">Nenhuma saída no período.</td></tr>';
             } else {
                 saidasFiltradas.forEach(s => {
-                    let tr = document.createElement('tr');
-                    tr.innerHTML = `<td>${s.data}</td><td><strong>${s.codigo}</strong></td><td>${s.quantidade}</td>
+                    const abaAttr = escaparAttrJs(s.aba);
+                    const idAttr = escaparAttrJs(s.id);
+                    const qtdNum = Number(s.quantidade) || 0;
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td>${escapeHtml(s.data)}</td><td><strong>${escapeHtml(s.codigo)}</strong></td><td>${escapeHtml(s.quantidade)}</td>
                     <td>
-                        <button class="btn-acao btn-editar" onclick="editarRec('${s.aba}', '${s.id}', ${s.quantidade})">Editar</button>
-                        <button class="btn-acao btn-excluir" onclick="excluirRec('${s.aba}', '${s.id}')">Excluir</button>
+                        <button class="btn-acao btn-editar" onclick="editarRec('${abaAttr}', '${idAttr}', ${qtdNum})">Editar</button>
+                        <button class="btn-acao btn-excluir" onclick="excluirRec('${abaAttr}', '${idAttr}')">Excluir</button>
                     </td>`;
                     tbodySaidas.appendChild(tr);
                 });
             }
         }
-
-    } catch(e) { 
-        console.error("Erro ao carregar dados de recebimento:", e); 
+    } catch (e) {
+        console.error('Erro ao carregar dados de recebimento:', e);
     }
 }
+
 
 async function excluirRec(aba, id) {
-    if(!confirm('Deseja excluir este registo?')) return;
+    if (processandoRecebimento) return;
+    if (!confirm('Deseja excluir este registo?')) return;
+
+    processandoRecebimento = true;
     try {
-        let res = await fetch('/excluir_recebimento', {
+        const res = await fetch('/excluir_recebimento', {
             method: 'POST',
-            headers: {'Content-Type': 'application/json'},
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ aba: aba, id: id })
         });
-        let r = await res.json();
-        if(r.sucesso) carregarDadosRecebimento();
-        else alert(r.mensagem);
-    } catch(e) { alert('Erro ao excluir.'); }
-}
-
-async function editarRec(aba, id, qtdAtual) {
-    let novaQtd = prompt("Editar quantidade:", qtdAtual);
-    if(novaQtd === null) return;
-    
-    let qtdNum = parseFloat(novaQtd.replace(',', '.'));
-    if(isNaN(qtdNum) || qtdNum <= 0) { 
-        alert('Quantidade inválida.'); 
-        return; 
-    }
-
-    try {
-        let res = await fetch('/editar_recebimento', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ aba: aba, id: id, quantidade: qtdNum })
-        });
-        let r = await res.json();
-        if(r.sucesso) {
-            carregarDadosRecebimento();
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const r = await res.json();
+        if (r.sucesso) {
+            await carregarDadosRecebimento();
         } else {
             alert(r.mensagem);
         }
-    } catch(e) { 
-        alert('Erro ao editar.'); 
+    } catch (e) {
+        console.error(e);
+        alert('Erro ao excluir.');
+    } finally {
+        processandoRecebimento = false;
     }
 }
 
+async function editarRec(aba, id, qtdAtual) {
+    if (processandoRecebimento) return;
+    const novaQtd = prompt('Editar quantidade:', qtdAtual);
+    if (novaQtd === null) return;
+
+    const qtdNum = parseFloat(novaQtd.replace(',', '.'));
+    if (isNaN(qtdNum) || qtdNum <= 0) {
+        alert('Quantidade inválida.');
+        return;
+    }
+
+    processandoRecebimento = true;
+    try {
+        const res = await fetch('/editar_recebimento', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ aba: aba, id: id, quantidade: qtdNum })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const r = await res.json();
+        if (r.sucesso) {
+            await carregarDadosRecebimento();
+        } else {
+            alert(r.mensagem);
+        }
+    } catch (e) {
+        console.error(e);
+        alert('Erro ao editar.');
+    } finally {
+        processandoRecebimento = false;
+    }
+}
 
 
 let aplicandoTipoLote = false;
@@ -5283,10 +5352,11 @@ async function carregarListaUsuarios() {
 
     try {
         const resp = await fetch('/listar_usuarios');
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const res = await resp.json();
 
         if (!res.sucesso) {
-            tbody.innerHTML = `<tr><td colspan="3" style="text-align: center; color: red;">${res.mensagem || 'Erro ao carregar.'}</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="3" style="text-align: center; color: red;">${escapeHtml(res.mensagem || 'Erro ao carregar.')}</td></tr>`;
             return;
         }
 
@@ -5298,19 +5368,23 @@ async function carregarListaUsuarios() {
         tbody.innerHTML = '';
         res.usuarios.forEach(u => {
             const tr = document.createElement('tr');
+            const idAttr = escaparAttrJs(u.id);
+            const userAttr = escaparAttrJs(u.usuario);
             tr.innerHTML = `
-                <td>${u.nome}</td>
-                <td><strong>${u.usuario}</strong></td>
+                <td>${escapeHtml(u.nome)}</td>
+                <td><strong>${escapeHtml(u.usuario)}</strong></td>
                 <td style="text-align: center;">
-                    <button type="button" class="btn-acao btn-excluir" onclick="excluirUsuarioPlanilha('${u.id}', '${u.usuario}')">Excluir</button>
+                    <button type="button" class="btn-acao btn-excluir" onclick="excluirUsuarioPlanilha('${idAttr}', '${userAttr}')">Excluir</button>
                 </td>
             `;
             tbody.appendChild(tr);
         });
     } catch (e) {
+        console.error(e);
         tbody.innerHTML = '<tr><td colspan="3" style="text-align: center; color: red;">Erro ao carregar usuários.</td></tr>';
     }
 }
+
 
 
 
