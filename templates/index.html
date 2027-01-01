@@ -1352,39 +1352,45 @@ let saldosErpMap = {};
 let listaPerdasTemp = [];
 let listaItensConsultaAtual = [];
 
-// 2. Único evento DOMContentLoaded para inicializar todas as datas necessárias
+// Único evento DOMContentLoaded consolidado (datas, recebimento e sessão)
 document.addEventListener("DOMContentLoaded", function() {
-    let hoje = new Date();
-    let primeiroDiaMes = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
-    let dataIso = hoje.toISOString().split('T')[0];
-    let primeiroDiaIso = primeiroDiaMes.toISOString().split('T')[0];
+    const hoje = new Date();
+    const primeiroDiaMes = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
+    const dataIso = hoje.toISOString().split('T')[0];
+    const primeiroDiaIso = primeiroDiaMes.toISOString().split('T')[0];
 
-    // Inicializa datas do painel de inventário (se existirem)
-    let inputInicioInv = document.getElementById('data-inicio-inv');
-    let inputFimInv = document.getElementById('data-fim-inv');
-    if (inputInicioInv && inputFimInv) {
-        inputInicioInv.value = primeiroDiaIso;
-        inputFimInv.value = dataIso;
-    }
+    const paresDatas = [
+        ['data-inicio-inv', 'data-fim-inv'],
+        ['data-inicio-consulta', 'data-fim-consulta'],
+        ['data-inicio-b', 'data-fim-b'],
+        ['filtro-inicio-rec', 'filtro-fim-rec']
+    ];
 
-    // Inicializa datas do painel de consulta de baixas (se existirem)
-    let inputInicioConsulta = document.getElementById('data-inicio-consulta');
-    let inputFimConsulta = document.getElementById('data-fim-consulta');
-    if (inputInicioConsulta && inputFimConsulta) {
-        inputInicioConsulta.value = primeiroDiaIso;
-        inputFimConsulta.value = dataIso;
-    }
+    paresDatas.forEach(([idInicio, idFim]) => {
+        const elInicio = document.getElementById(idInicio);
+        const elFim = document.getElementById(idFim);
+        if (elInicio && elFim) {
+            elInicio.value = primeiroDiaIso;
+            elFim.value = dataIso;
+        }
+    });
 
-    // Inicializa datas da Aba B (se existirem)
-    let inputInicioB = document.getElementById('data-inicio-b');
-    let inputFimB = document.getElementById('data-fim-b');
-    if (inputInicioB && inputFimB) {
-        inputInicioB.value = primeiroDiaIso;
-        inputFimB.value = dataIso;
+    const elDataConferidos = document.getElementById('data-rec-conferidos');
+    const elDataNomus = document.getElementById('data-rec-nomus');
+    if (elDataConferidos) elDataConferidos.value = dataIso;
+    if (elDataNomus) elDataNomus.value = dataIso;
+
+    if (typeof configurarAutocompleteRec === 'function') {
+        configurarAutocompleteRec('input-rec-conferidos', 'res-rec-conferidos');
+        configurarAutocompleteRec('input-rec-nomus', 'res-rec-nomus');
     }
 
     if (typeof carregarPesosMetroVidro === 'function') {
         carregarPesosMetroVidro();
+    }
+
+    if (typeof atualizarInterfaceUsuarioLogado === 'function') {
+        atualizarInterfaceUsuarioLogado();
     }
 });
 
@@ -1785,7 +1791,7 @@ function adicionarItemPerdaTemp() {
     }
 }
 
-() {
+function atualizarTabelaLotePerdas() {
     let tbody = document.querySelector('#tabela-lote-perdas tbody');
     if (!tbody) return;
     tbody.innerHTML = '';
@@ -2393,43 +2399,24 @@ function alternarTodasSelecoes(master) {
 
     
 
+let aplicandoStatusLote = false;
+
 async function aplicarStatusEmMassa() {
-    let dataInicio = document.getElementById('data-inicio-consulta').value;
-    let dataFim = document.getElementById('data-fim-consulta').value;
-    let novoStatus = document.getElementById('status-lote').value;
-    
-    let linhas = document.querySelectorAll('#tabela-consulta tbody tr');
-    let idsSelecionados = [];
+    if (aplicandoStatusLote) return;
+
+    const novoStatus = document.getElementById('status-lote')?.value || '';
+    const linhas = document.querySelectorAll('#tabela-consulta tbody tr');
+    const atualizacoesPorData = {};
+    let totalSelecionados = 0;
 
     linhas.forEach((tr) => {
         if (tr.style.display === 'none') return;
-
-        let checkbox = tr.querySelector('.check-item');
+        const checkbox = tr.querySelector('.check-item');
         if (checkbox && checkbox.checked) {
-            let rowId = tr.getAttribute('data-id') || checkbox.getAttribute('data-id');
-            if (rowId) {
-                idsSelecionados.push(rowId);
-            }
-        }
-    });
-
-    if (idsSelecionados.length === 0) {
-        alert('Selecione pelo menos um item visível na tabela!');
-        return;
-    }
-
-    // Como as baixas podem vir de várias abas (várias datas) no período consultado, 
-    // enviamos a lista de IDs para uma rota ajustada ou iteramos pela data de cada linha.
-    // Vamos usar a data exibida na própria linha da tabela para garantir que o backend sabe exatamente qual aba atualizar:
-    let atualizacoesPorData = {};
-    
-    linhas.forEach((tr) => {
-        if (tr.style.display === 'none') return;
-        let checkbox = tr.querySelector('.check-item');
-        if (checkbox && checkbox.checked) {
-            let rowId = tr.getAttribute('data-id');
-            let dataLinha = tr.children[1] ? tr.children[1].innerText.trim() : '';
+            const rowId = String(tr.getAttribute('data-id') || checkbox.getAttribute('data-id') || '').trim();
+            const dataLinha = tr.children[1] ? tr.children[1].innerText.trim() : '';
             if (rowId && dataLinha) {
+                totalSelecionados += 1;
                 if (!atualizacoesPorData[dataLinha]) {
                     atualizacoesPorData[dataLinha] = [];
                 }
@@ -2438,36 +2425,51 @@ async function aplicarStatusEmMassa() {
         }
     });
 
+    if (totalSelecionados === 0) {
+        alert('Selecione pelo menos um item visível na tabela!');
+        return;
+    }
+
+    aplicandoStatusLote = true;
     try {
         let sucessoGeral = true;
-        let mensagemFinal = "";
+        let mensagemFinal = '';
 
-        // Executa a atualização para cada aba/data correspondente aos itens selecionados
-        for (let [dataRegisto, idsArray] of Object.entries(atualizacoesPorData)) {
-            let resposta = await fetch('/atualizar_status_lote_por_id', {
+        for (const [dataRegisto, idsArray] of Object.entries(atualizacoesPorData)) {
+            const resposta = await fetch('/atualizar_status_lote_por_id', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ 
-                    data: dataRegisto, 
-                    ids: idsArray, 
-                    status: novoStatus 
+                body: JSON.stringify({
+                    data: dataRegisto,
+                    ids: idsArray,
+                    status: novoStatus
                 })
             });
-            let resultado = await resposta.json();
+
+            if (!resposta.ok) {
+                throw new Error(`HTTP ${resposta.status}`);
+            }
+
+            const resultado = await resposta.json();
             if (!resultado.sucesso) {
                 sucessoGeral = false;
-                mensagemFinal = resultado.mensagem;
+                mensagemFinal = resultado.mensagem || 'Falha ao atualizar lote.';
             }
         }
-        
+
         if (sucessoGeral) {
             alert('Status atualizado com sucesso em lote!');
-            consultarBaixas(); // Recarrega a tabela atualizada
+            if (typeof consultarBaixas === 'function') {
+                await consultarBaixas();
+            }
         } else {
             alert('Erro ao atualizar: ' + mensagemFinal);
         }
     } catch (err) {
+        console.error(err);
         alert('Erro de comunicação com o servidor: ' + err.message);
+    } finally {
+        aplicandoStatusLote = false;
     }
 }
 
@@ -3072,27 +3074,37 @@ function salvarOrdemProducao() {
     });
 }
 
-    
+function escaparAttrJs(valor) {
+    return String(valor ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+}
+
 async function carregarOrdensCriadas() {
-    let dataInicio = document.getElementById('filtro-data-inicio-ordem') ? document.getElementById('filtro-data-inicio-ordem').value : '';
-    let dataFim = document.getElementById('filtro-data-fim-ordem') ? document.getElementById('filtro-data-fim-ordem').value : '';
-    let statusFiltro = document.getElementById('filtro-status-ordem') ? document.getElementById('filtro-status-ordem').value : 'Todos';
-    
+    const dataInicio = document.getElementById('filtro-data-inicio-ordem')?.value || '';
+    const dataFim = document.getElementById('filtro-data-fim-ordem')?.value || '';
+    const statusFiltro = document.getElementById('filtro-status-ordem')?.value || 'Todos';
+    const tbody = document.querySelector('#tabela-ordens-criadas tbody');
+
     if (!dataInicio || !dataFim) {
-        let tbody = document.querySelector('#tabela-ordens-criadas tbody');
         if (tbody) {
             tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: #777; padding: 15px;">Selecione a Data Início e a Data Fim para carregar as ordens.</td></tr>';
         }
         return;
     }
 
-    let url = `/listar_ordens_criadas?inicio=${dataInicio}&fim=${dataFim}`;
+    const url = `/listar_ordens_criadas?inicio=${encodeURIComponent(dataInicio)}&fim=${encodeURIComponent(dataFim)}`;
 
     try {
-        let resposta = await fetch(url);
-        let dados = await resposta.json();
+        const resposta = await fetch(url);
+        if (!resposta.ok) {
+            throw new Error(`HTTP ${resposta.status}`);
+        }
+        const dados = await resposta.json();
 
-        let tbody = document.querySelector('#tabela-ordens-criadas tbody');
         if (!tbody) return;
         tbody.innerHTML = '';
 
@@ -3101,8 +3113,8 @@ async function carregarOrdensCriadas() {
             return;
         }
 
-        let ordensFiltradas = dados.ordens.filter(ordem => {
-            let isFeito = ordem.feito === true || ordem.feito === 'Sim' || ordem.feito === 'TRUE';
+        const ordensFiltradas = dados.ordens.filter(ordem => {
+            const isFeito = ordem.feito === true || ordem.feito === 'Sim' || ordem.feito === 'TRUE';
             if (statusFiltro === 'Não') return !isFeito;
             if (statusFiltro === 'Sim') return isFeito;
             return true;
@@ -3114,32 +3126,38 @@ async function carregarOrdensCriadas() {
         }
 
         ordensFiltradas.forEach(ordem => {
-            let tr = document.createElement('tr');
-            let isFeito = ordem.feito === true || ordem.feito === 'Sim' || ordem.feito === 'TRUE';
+            const tr = document.createElement('tr');
+            const isFeito = ordem.feito === true || ordem.feito === 'Sim' || ordem.feito === 'TRUE';
             tr.style.cssText = isFeito ? 'background-color: #e8f5e9;' : '';
-            
-            let statusCor = isFeito ? 'color: green; font-weight: bold;' : 'color: red; font-weight: bold;';
+
+            const statusCor = isFeito ? 'color: green; font-weight: bold;' : 'color: red; font-weight: bold;';
+            const idEsc = escaparAttrJs(ordem.id);
+            const dataEsc = escaparAttrJs(ordem.data);
+            const codEsc = escaparAttrJs(ordem.codigoPrincipal);
+            const qtdNum = Number(ordem.quantidadeOrdem) || 0;
 
             tr.innerHTML = `
                 <td style="padding: 10px; border: 1px solid #ddd; text-align: center;">
-                    <input type="checkbox" class="check-ordem-item" data-id="${ordem.id}" data-data="${ordem.data}">
+                    <input type="checkbox" class="check-ordem-item" data-id="${ordem.id ?? ''}" data-data="${ordem.data ?? ''}">
                 </td>
-                <td style="padding: 10px; border: 1px solid #ddd;">${ordem.data}</td>
-                <td style="padding: 10px; border: 1px solid #ddd;">${ordem.codigoPrincipal}</td>
-                <td style="padding: 10px; border: 1px solid #ddd;">${ordem.quantidadeOrdem}</td>
+                <td style="padding: 10px; border: 1px solid #ddd;">${ordem.data ?? ''}</td>
+                <td style="padding: 10px; border: 1px solid #ddd;">${ordem.codigoPrincipal ?? ''}</td>
+                <td style="padding: 10px; border: 1px solid #ddd;">${qtdNum}</td>
                 <td style="padding: 10px; border: 1px solid #ddd; text-align: center;">
                     <span style="${statusCor}">${isFeito ? 'Sim' : 'Não'}</span>
                 </td>
                 <td style="padding: 10px; border: 1px solid #ddd; text-align: center; white-space: nowrap;">
-                    <button onclick="editarOrdemCriada('${ordem.id}', '${ordem.data}', '${ordem.codigoPrincipal}', ${ordem.quantidadeOrdem})" style="background-color: #17a2b8; color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 12px; margin-right: 4px;">Editar</button>
-                    <button onclick="moverParaLixeira('${ordem.id}')" style="background-color: #ffc107; color: #333; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 12px;">Mover p/ Lixeira</button>
+                    <button onclick="editarOrdemCriada('${idEsc}', '${dataEsc}', '${codEsc}', ${qtdNum})" style="background-color: #17a2b8; color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 12px; margin-right: 4px;">Editar</button>
+                    <button onclick="moverParaLixeira('${idEsc}', '${dataEsc}', '${codEsc}')" style="background-color: #ffc107; color: #333; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 12px;">Mover p/ Lixeira</button>
                 </td>
             `;
             tbody.appendChild(tr);
         });
-        
     } catch (err) {
         console.error(err);
+        if (tbody) {
+            tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: red; padding: 15px;">Erro ao carregar ordens.</td></tr>';
+        }
     }
 }
 
@@ -3326,11 +3344,11 @@ async function moverParaLixeira(id, dataOrdem = '', codigoOrdem = '') {
         if (resultado.sucesso) {
             alert(resultado.mensagem || 'Ordem movida para a lixeira.');
             if (typeof carregarOrdensCriadas === 'function') {
-                carregarOrdensCriadas();
+                await carregarOrdensCriadas();
             }
             const secaoLixeira = document.getElementById('secao-lixeira');
             if (secaoLixeira && secaoLixeira.style.display !== 'none' && typeof carregarLixeira === 'function') {
-                carregarLixeira();
+                await carregarLixeira();
             }
         } else {
             alert('Erro: ' + (resultado.mensagem || 'Não foi possível mover para a lixeira.'));
@@ -3455,7 +3473,7 @@ async function excluirDefinitivo(id) {
         if (resultado.sucesso) {
             alert(resultado.mensagem || 'Ordem excluída permanentemente.');
             if (typeof carregarLixeira === 'function') {
-                carregarLixeira();
+                await carregarLixeira();
             }
         } else {
             alert('Erro: ' + (resultado.mensagem || 'Não foi possível excluir a ordem.'));
@@ -3740,7 +3758,7 @@ async function removerDefinitivoLixeira(idItem) {
         const data = await resp.json();
         if (data.sucesso) {
             if (typeof carregarLixeira === 'function') {
-                carregarLixeira();
+                await carregarLixeira();
             }
         } else {
             alert('Erro: ' + (data.mensagem || 'Não foi possível excluir o item.'));
@@ -3755,10 +3773,9 @@ async function removerDefinitivoLixeira(idItem) {
     
 // Seleciona ou desmarca todos os checkboxes de IVE visíveis na tabela
 function alternarTodosIve(master) {
-    let checkboxes = document.querySelectorAll('.check-linha-ive');
+    const checkboxes = document.querySelectorAll('#tabela-inventario tbody input[type="checkbox"]:not(.check-item-inventario)');
     checkboxes.forEach(cb => {
-        // Apenas altera os visíveis (caso haja filtros aplicados)
-        let tr = cb.closest('tr');
+        const tr = cb.closest('tr');
         if (tr && tr.style.display !== 'none') {
             cb.checked = master.checked;
         }
@@ -3836,53 +3853,69 @@ async function aplicarInventarioFeitoEmMassa() {
 
     
 
+let aplicandoIveLote = false;
+
 // Aplicar IVE em Massa (respeitando o ID e a Aba de cada linha selecionada)
 async function aplicarIveEmMassa() {
-    let checkboxesSelecionados = document.querySelectorAll('.check-item-inventario:checked');
+    if (aplicandoIveLote) return;
+
+    const checkboxesSelecionados = document.querySelectorAll('.check-item-inventario:checked');
     if (checkboxesSelecionados.length === 0) {
         alert('Selecione pelo menos um item na tabela para aplicar o IVE.');
         return;
     }
 
-    let valorDesejado = document.getElementById('status-lote-inv').value; // 'Sim' ou 'Não'
-    let itensParaAtualizar = [];
+    const valorDesejado = document.getElementById('status-lote-inv')?.value || 'Não';
+    const itensParaAtualizar = [];
 
     checkboxesSelecionados.forEach(cb => {
-        let aba = cb.getAttribute('data-aba');
-        let linha = cb.getAttribute('data-linha');
-        if (aba && linha) {
-            itensParaAtualizar.push({ 
-                aba: aba, 
-                linha: parseInt(linha), 
-                ive_status: valorDesejado 
+        const aba = String(cb.getAttribute('data-aba') || '').trim();
+        const linhaNum = parseInt(cb.getAttribute('data-linha'), 10);
+        if (aba && !Number.isNaN(linhaNum) && linhaNum > 0) {
+            itensParaAtualizar.push({
+                aba,
+                linha: linhaNum,
+                ive_status: valorDesejado
             });
         }
     });
 
-    if (itensParaAtualizar.length === 0) return;
+    if (itensParaAtualizar.length === 0) {
+        alert('Nenhum item válido selecionado para atualizar o IVE.');
+        return;
+    }
 
     if (!confirm(`Deseja alterar o IVE para "${valorDesejado}" em ${itensParaAtualizar.length} item(ns) selecionado(s)?`)) {
         return;
     }
 
+    aplicandoIveLote = true;
     try {
-        let res = await fetch('/atualizar_inventario_em_massa', {
+        const res = await fetch('/atualizar_inventario_em_massa', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ itens: itensParaAtualizar, tipo: 'ive' })
         });
-        let r = await res.json();
+
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+
+        const r = await res.json();
         if (r.sucesso) {
-            carregarInventario();
+            if (typeof carregarInventario === 'function') {
+                await carregarInventario();
+            }
         } else {
             alert(r.mensagem || 'Erro ao atualizar IVE em massa.');
         }
     } catch (e) {
         console.error(e);
         alert('Erro de comunicação com o servidor.');
+    } finally {
+        aplicandoIveLote = false;
     }
 }
-
 
     
 
@@ -4355,20 +4388,24 @@ function editarItemTemp(idx) {
     }
 }
 
-async function salvarLoteAcessorios() {
-    let data = document.getElementById('data-acessorios').value;
-    let btnSalvar = document.getElementById('btn-salvar-acessorios');
+let salvandoLoteAcessorios = false;
 
-    if (!data || listaAcessoriosTemp.length === 0) {
+async function salvarLoteAcessorios() {
+    if (salvandoLoteAcessorios) return;
+
+    const data = document.getElementById('data-acessorios')?.value || '';
+    const btnSalvar = document.getElementById('btn-salvar-acessorios');
+
+    if (!data || !Array.isArray(listaAcessoriosTemp) || listaAcessoriosTemp.length === 0) {
         alert('Informe a data e adicione pelo menos um item.');
         return;
     }
 
-    // --- BLOQUEIO INSTANTÂNEO CONTRA DUPLO CLIQUE ---
     if (btnSalvar && btnSalvar.disabled) {
-        return; // Impede qualquer execução adicional se já estiver desativado
+        return;
     }
 
+    salvandoLoteAcessorios = true;
     if (btnSalvar) {
         btnSalvar.disabled = true;
         btnSalvar.dataset.textoOriginal = btnSalvar.innerHTML;
@@ -4378,60 +4415,68 @@ async function salvarLoteAcessorios() {
     }
 
     try {
-        // 1. Faz uma verificação prévia no servidor para saber se algum item da lista já existe na data
-        let resVerificacao = await fetch(`/verificar_acessorios_existentes?data=${data}`, {
+        // 1. Verificação prévia de duplicados na data
+        const resVerificacao = await fetch(`/verificar_acessorios_existentes?data=${encodeURIComponent(data)}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ itens: listaAcessoriosTemp })
         });
-        let rVerif = await resVerificacao.json();
 
-        if (rVerif.sucesso && rVerif.itensDuplicados && rVerif.itensDuplicados.length > 0) {
-            let listaNomes = rVerif.itensDuplicados.join(', ');
-            
-            // Exibe a mensagem de alerta perguntando se deseja salvar/somar
-            let confirmar = confirm(`⚠️ Atenção: Os seguintes itens já foram lançados na data ${data}:\n\n${listaNomes}\n\nDeseja salvar mesmo assim e somar as quantidades?`);
-            
+        if (!resVerificacao.ok) {
+            throw new Error(`HTTP ${resVerificacao.status}`);
+        }
+
+        const rVerif = await resVerificacao.json();
+
+        if (rVerif.sucesso && Array.isArray(rVerif.itensDuplicados) && rVerif.itensDuplicados.length > 0) {
+            const listaNomes = rVerif.itensDuplicados.join(', ');
+            const confirmar = confirm(
+                `⚠️ Atenção: Os seguintes itens já foram lançados na data ${data}:\n\n${listaNomes}\n\nDeseja salvar mesmo assim e somar as quantidades?`
+            );
+
             if (!confirmar) {
-                // Se o utilizador cancelar, reativamos o botão para que ele possa corrigir algo se quiser
-                if (btnSalvar) {
-                    btnSalvar.disabled = false;
-                    btnSalvar.innerHTML = btnSalvar.dataset.textoOriginal || '💾 Salvar Lote na Planilha';
-                    btnSalvar.style.opacity = '1';
-                    btnSalvar.style.cursor = 'pointer';
-                }
-                return; // Cancela a operação
+                return;
             }
         }
 
-        // Altera o texto indicando o salvamento real
         if (btnSalvar) {
             btnSalvar.innerHTML = '⏳ Salvando na planilha...';
         }
 
-        let res = await fetch('/salvar_lote_acessorios', {
+        // 2. Persistência do lote
+        const res = await fetch('/salvar_lote_acessorios', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ data: data, itens: listaAcessoriosTemp })
+            body: JSON.stringify({ data, itens: listaAcessoriosTemp })
         });
-        let r = await res.json();
+
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+
+        const r = await res.json();
 
         if (r.sucesso) {
             if (r.alerta_sem_valor) {
                 alert(r.alerta_sem_valor);
             } else {
-                alert(r.mensagem);
+                alert(r.mensagem || 'Lote salvo com sucesso.');
             }
             listaAcessoriosTemp = [];
-            atualizarTabelaTempAcessorios();
-            carregarDadosAcessorios();
+            if (typeof atualizarTabelaTempAcessorios === 'function') {
+                atualizarTabelaTempAcessorios();
+            }
+            if (typeof carregarDadosAcessorios === 'function') {
+                await carregarDadosAcessorios();
+            }
         } else {
-            alert('Atenção: ' + r.mensagem);
+            alert('Atenção: ' + (r.mensagem || 'Não foi possível salvar o lote.'));
         }
-    } catch (e) { 
-        alert('Erro de comunicação com o servidor.'); 
+    } catch (e) {
+        console.error(e);
+        alert('Erro de comunicação com o servidor.');
     } finally {
-        // Reativa o botão apenas no final de todo o processo (sucesso, erro ou salvamento concluído)
+        salvandoLoteAcessorios = false;
         if (btnSalvar) {
             btnSalvar.disabled = false;
             btnSalvar.innerHTML = btnSalvar.dataset.textoOriginal || '💾 Salvar Lote na Planilha';
@@ -4817,17 +4862,21 @@ async function editarRec(aba, id, qtdAtual) {
 
 
 
+let aplicandoTipoLote = false;
+
 async function aplicarTipoEmMassa() {
-    let novoTipo = document.getElementById('tipo-lote').value;
-    let linhas = document.querySelectorAll('#tabela-consulta tbody tr');
-    let atualizacoesPorData = {};
-    
+    if (aplicandoTipoLote) return;
+
+    const novoTipo = document.getElementById('tipo-lote')?.value || '';
+    const linhas = document.querySelectorAll('#tabela-consulta tbody tr');
+    const atualizacoesPorData = {};
+
     linhas.forEach((tr) => {
         if (tr.style.display === 'none') return;
-        let checkbox = tr.querySelector('.check-item');
+        const checkbox = tr.querySelector('.check-item');
         if (checkbox && checkbox.checked) {
-            let rowId = tr.getAttribute('data-id');
-            let dataLinha = tr.children[1] ? tr.children[1].innerText.trim() : '';
+            const rowId = String(tr.getAttribute('data-id') || checkbox.getAttribute('data-id') || '').trim();
+            const dataLinha = tr.children[1] ? tr.children[1].innerText.trim() : '';
             if (rowId && dataLinha) {
                 if (!atualizacoesPorData[dataLinha]) {
                     atualizacoesPorData[dataLinha] = [];
@@ -4844,37 +4893,49 @@ async function aplicarTipoEmMassa() {
 
     if (!confirm(`Tem a certeza que deseja alterar o tipo dos itens selecionados para "${novoTipo}"?`)) return;
 
+    aplicandoTipoLote = true;
     try {
         let sucessoGeral = true;
-        let mensagemFinal = "";
+        let mensagemFinal = '';
 
-        for (let [dataRegisto, idsArray] of Object.entries(atualizacoesPorData)) {
-            let resposta = await fetch('/atualizar_tipo_lote_por_id', {
+        for (const [dataRegisto, idsArray] of Object.entries(atualizacoesPorData)) {
+            const resposta = await fetch('/atualizar_tipo_lote_por_id', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ 
-                    data: dataRegisto, 
-                    ids: idsArray, 
-                    tipo: novoTipo 
+                body: JSON.stringify({
+                    data: dataRegisto,
+                    ids: idsArray,
+                    tipo: novoTipo
                 })
             });
-            let resultado = await resposta.json();
+
+            if (!resposta.ok) {
+                throw new Error(`HTTP ${resposta.status}`);
+            }
+
+            const resultado = await resposta.json();
             if (!resultado.sucesso) {
                 sucessoGeral = false;
-                mensagemFinal = resultado.mensagem;
+                mensagemFinal = resultado.mensagem || 'Falha ao atualizar tipo em lote.';
             }
         }
-        
+
         if (sucessoGeral) {
             alert('Tipo atualizado com sucesso em lote!');
-            consultarBaixas(); // Recarrega a tabela com os novos dados
+            if (typeof consultarBaixas === 'function') {
+                await consultarBaixas();
+            }
         } else {
             alert('Erro ao atualizar: ' + mensagemFinal);
         }
     } catch (err) {
+        console.error(err);
         alert('Erro de comunicação com o servidor: ' + err.message);
+    } finally {
+        aplicandoTipoLote = false;
     }
-}    
+}
+
 
 
 
@@ -4909,23 +4970,28 @@ async function salvarSaldoAcessorio() {
 }
 
 
-async function processarSaldoLoteAcessorio() {
-    let texto = document.getElementById('input-lote-saldo-acessorios').value.trim();
+let processandoSaldoLoteAcessorio = false;
+
+async function processarSaldoLoteAcessorio(botaoEl) {
+    if (processandoSaldoLoteAcessorio) return;
+
+    const textarea = document.getElementById('input-lote-saldo-acessorios');
+    const texto = textarea ? textarea.value.trim() : '';
     if (!texto) {
         alert('Cole os dados do saldo na caixa de texto primeiro!');
         return;
     }
 
-    let linhas = texto.split('\n');
-    let itensParaEnviar = [];
+    const linhas = texto.split(/\r?\n/);
+    const itensParaEnviar = [];
 
     linhas.forEach(linha => {
-        let partes = linha.trim().split(/\s+/); // Separa por espaço ou tabulação
+        const partes = linha.trim().split(/\s+/);
         if (partes.length >= 2) {
-            let codigo = partes[0].trim();
-            let quantidade = partes.slice(1).join('').trim(); 
+            const codigo = partes[0].trim().toUpperCase();
+            const quantidade = partes.slice(1).join('').trim();
             if (codigo && quantidade) {
-                itensParaEnviar.push({ codigo: codigo, quantidade: quantidade });
+                itensParaEnviar.push({ codigo, quantidade });
             }
         }
     });
@@ -4937,31 +5003,41 @@ async function processarSaldoLoteAcessorio() {
 
     if (!confirm(`Deseja enviar o saldo de ${itensParaEnviar.length} acessório(s) em lote de uma vez?`)) return;
 
-    // Mostra indicador visual de carregamento rápido
-    let botao = event.target;
-    let textoOriginal = botao.innerText;
-    botao.innerText = "A processar...";
-    botao.disabled = true;
+    const botao = botaoEl || document.querySelector('button[onclick*="processarSaldoLoteAcessorio"]');
+    const textoOriginal = botao ? botao.innerText : '';
+    if (botao) {
+        botao.innerText = 'A processar...';
+        botao.disabled = true;
+    }
 
+    processandoSaldoLoteAcessorio = true;
     try {
-        let resposta = await fetch('/salvar_saldo_acessorio_lote', {
+        const resposta = await fetch('/salvar_saldo_acessorio_lote', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ itens: itensParaEnviar })
         });
-        
-        let resultado = await resposta.json();
+
+        if (!resposta.ok) {
+            throw new Error(`HTTP ${resposta.status}`);
+        }
+
+        const resultado = await resposta.json();
         if (resultado.sucesso) {
             alert(resultado.mensagem);
-            document.getElementById('input-lote-saldo-acessorios').value = '';
+            if (textarea) textarea.value = '';
         } else {
             alert('Erro: ' + resultado.mensagem);
         }
     } catch (err) {
+        console.error(err);
         alert('Erro de comunicação com o servidor: ' + err.message);
     } finally {
-        botao.innerText = textoOriginal;
-        botao.disabled = false;
+        processandoSaldoLoteAcessorio = false;
+        if (botao) {
+            botao.innerText = textoOriginal || 'Salvar Saldo em Lote';
+            botao.disabled = false;
+        }
     }
 }
 
