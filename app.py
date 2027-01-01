@@ -73,6 +73,133 @@ _PLANILHA_CACHE = {}
 _TTL_PLANILHA_CACHE = 300  # 5 min
 
 
+
+NOME_ABA_MOVIMENTACAO = 'movimentacao'
+
+CABECALHO_MOV = [
+    "ID", "Data", "Código", "Quantidade", "Tipo",
+    "Status", "Inventario Feito", "IVE", "Saldo ERP"
+]
+
+_CACHE_MOV_ABA = {"linhas": None, "ts": 0.0}
+_TTL_CACHE_MOV_ABA = 25  # segundos
+
+
+def invalidar_cache_movimentacoes():
+    _CACHE_MOV_ABA["linhas"] = None
+    _CACHE_MOV_ABA["ts"] = 0.0
+    if isinstance(_CACHE_BAIXAS_DIA, dict):
+        _CACHE_BAIXAS_DIA.clear()
+
+
+def obter_aba_movimentacoes(spreadsheet, criar=True):
+    try:
+        aba = _executar_sheets_com_retry(
+            lambda: spreadsheet.worksheet(NOME_ABA_MOVIMENTACAO),
+            tentativas=2,
+        )
+    except gspread.exceptions.WorksheetNotFound:
+        if not criar:
+            return None
+        aba = _executar_sheets_com_retry(
+            lambda: spreadsheet.add_worksheet(
+                title=NOME_ABA_MOVIMENTACAO,
+                rows="5000",
+                cols=str(len(CABECALHO_MOV)),
+            ),
+            tentativas=2,
+        )
+        _executar_sheets_com_retry(
+            lambda: aba.append_row(CABECALHO_MOV, value_input_option="USER_ENTERED"),
+            tentativas=2,
+        )
+        return aba
+
+    linhas = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
+    if not linhas and criar:
+        _executar_sheets_com_retry(
+            lambda: aba.append_row(CABECALHO_MOV, value_input_option="USER_ENTERED"),
+            tentativas=2,
+        )
+    return aba
+
+
+def ler_movimentacoes_com_cache(spreadsheet, forcar=False):
+    agora = time.time()
+    if (
+        not forcar
+        and _CACHE_MOV_ABA["linhas"] is not None
+        and (agora - _CACHE_MOV_ABA["ts"]) < _TTL_CACHE_MOV_ABA
+    ):
+        return _CACHE_MOV_ABA["linhas"]
+
+    aba = obter_aba_movimentacoes(spreadsheet, criar=False)
+    if not aba:
+        _CACHE_MOV_ABA["linhas"] = []
+        _CACHE_MOV_ABA["ts"] = agora
+        return []
+
+    linhas = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
+    _CACHE_MOV_ABA["linhas"] = linhas or []
+    _CACHE_MOV_ABA["ts"] = agora
+    return _CACHE_MOV_ABA["linhas"]
+
+
+def salvar_lote_movimentacoes(spreadsheet, linhas_prontas, atualizacoes=None):
+    atualizacoes = atualizacoes or []
+    linhas_prontas = linhas_prontas or []
+
+    aba = obter_aba_movimentacoes(spreadsheet, criar=True)
+    if atualizacoes:
+        _executar_sheets_com_retry(
+            lambda: aba.batch_update(atualizacoes, value_input_option="USER_ENTERED"),
+            tentativas=3,
+        )
+    if linhas_prontas:
+        _executar_sheets_com_retry(
+            lambda: aba.append_rows(linhas_prontas, value_input_option="USER_ENTERED"),
+            tentativas=3,
+        )
+    invalidar_cache_movimentacoes()
+    return aba
+
+
+def _normalizar_data_iso(valor):
+    s = str(valor or "").strip().split(" ")[0].split("T")[0]
+    try:
+        return datetime.strptime(s, "%Y-%m-%d").strftime("%Y-%m-%d")
+    except ValueError:
+        return ""
+
+
+def consultar_movimentacoes_por_periodo(spreadsheet, data_inicio_str, data_fim_str, forcar=False):
+    dt_ini = datetime.strptime(str(data_inicio_str).strip(), "%Y-%m-%d")
+    dt_fim = datetime.strptime(str(data_fim_str).strip(), "%Y-%m-%d")
+
+    linhas = ler_movimentacoes_com_cache(spreadsheet, forcar=forcar)
+    if not linhas or len(linhas) < 2:
+        return [], []
+
+    cab = [_norm_col(c) for c in linhas[0]]
+    idx_data = cab.index("DATA") if "DATA" in cab else 1
+
+    resultados = []
+    for idx in range(1, len(linhas)):
+        row = linhas[idx]
+        if not any(row):
+            continue
+        row_ext = row + [""] * (max(len(CABECALHO_MOV), len(cab)) - len(row))
+        data_iso = _normalizar_data_iso(row_ext[idx_data])
+        if not data_iso:
+            continue
+        dt_row = datetime.strptime(data_iso, "%Y-%m-%d")
+        if dt_ini <= dt_row <= dt_fim:
+            resultados.append((idx + 1, data_iso, row_ext))
+
+    return cab, resultados
+
+
+
 def conectar_google_sheets():
     agora = time.time()
     if _GC_CACHE["client"] is not None and (agora - _GC_CACHE["ts"]) < _TTL_GC_CACHE:
@@ -179,22 +306,31 @@ def salvar_lote():
         planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
 
         import uuid
-        aba_criada_agora = False
-        try:
-            sheet_mov = planilha_mov.worksheet(data_lote)
-        except gspread.exceptions.WorksheetNotFound:
-            # Cria a aba com 9 colunas na ordem correta (A até I)
-            sheet_mov = planilha_mov.add_worksheet(title=data_lote, rows="1000", cols="9")
-            sheet_mov.append_row([
-                "ID", "Data", "Código", "Quantidade", "Tipo",
-                "Status", "Inventario Feito", "IVE", "Saldo ERP"
-            ])
-            aba_criada_agora = True
+        sheet_mov = obter_aba_movimentacoes(planilha_mov, criar=True)
+        linhas_atuais = ler_movimentacoes_com_cache(planilha_mov, forcar=True)
 
-        linhas_atuais = [] if aba_criada_agora else sheet_mov.get_all_values()
-        existentes = _linhas_existentes(linhas_atuais)
+        cab = [_norm_col(c) for c in linhas_atuais[0]] if linhas_atuais else []
+        idx_data = cab.index('DATA') if 'DATA' in cab else 1
+        idx_cod = cab.index('CÓDIGO') if 'CÓDIGO' in cab else (cab.index('CODIGO') if 'CODIGO' in cab else 2)
+        idx_qtd = cab.index('QUANTIDADE') if 'QUANTIDADE' in cab else 3
+        idx_tipo = cab.index('TIPO') if 'TIPO' in cab else 4
+        col_qtd_1based = idx_qtd + 1
 
-        # Descobre a próxima linha disponível para registrar itens novos no mesmo lote
+        # Mapeia existentes apenas da MESMA data: (data_lote, codigo, tipo_lower)
+        existentes = {}
+        for i, row in enumerate(linhas_atuais[1:], start=2):
+            if not any(row):
+                continue
+            dt_ex = _normalizar_data_iso(row[idx_data]) if len(row) > idx_data else ''
+            cod_ex = str(row[idx_cod]).strip().upper() if len(row) > idx_cod else ''
+            tipo_ex = str(row[idx_tipo]).strip().lower() if len(row) > idx_tipo else ''
+            if dt_ex == data_lote and cod_ex:
+                existentes[(dt_ex, cod_ex, tipo_ex)] = {
+                    'linha': i,
+                    'coluna_qtd': col_qtd_1based,
+                    'qtd_linha': _parse_qtd(row[idx_qtd] if len(row) > idx_qtd else 0),
+                }
+
         ultima_linha_ocupada = len(linhas_atuais) if linhas_atuais else 1
         if ultima_linha_ocupada < 1:
             ultima_linha_ocupada = 1
@@ -211,18 +347,29 @@ def salvar_lote():
             tipo = str(item.get('TIPO', 'Baixa Diaria')).strip() or 'Baixa Diaria'
             modo = str(item.get('MODO_DUPLICIDADE', '')).strip().lower()
 
-            chave = (codigo, tipo.lower())
+            chave = (data_lote, codigo, tipo.lower())
             achado = existentes.get(chave)
 
-            # Soma na mesma linha se já existir (CODIGO, TIPO) e não foi pedido explicitamente "nova"
             if achado and modo != 'nova':
                 total = round(achado['qtd_linha'] + quantidade, 4)
                 achado['qtd_linha'] = total
                 valor_sheet = int(total) if float(total).is_integer() else total
-                atualizacoes.append({
-                    'range': gspread.utils.rowcol_to_a1(achado['linha'], achado['coluna_qtd']),
-                    'values': [[valor_sheet]]
-                })
+
+                if achado.get('linha') is not None:
+                    atualizacoes.append({
+                        'range': gspread.utils.rowcol_to_a1(achado['linha'], achado['coluna_qtd']),
+                        'values': [[valor_sheet]]
+                    })
+                else:
+                    # Soma dentro do próprio lote em uma linha ainda não gravada
+                    for linha_pend in linhas_para_adicionar:
+                        if (
+                            linha_pend[1] == data_lote
+                            and linha_pend[2] == codigo
+                            and str(linha_pend[4]).strip().lower() == tipo.lower()
+                        ):
+                            linha_pend[3] = valor_sheet
+                            break
                 somados += 1
                 continue
 
@@ -239,27 +386,18 @@ def salvar_lote():
             ])
             novos += 1
 
-            # Registra em existentes para que um 2º item do mesmo (CODIGO, TIPO) no mesmo lote some nele
-            coluna_qtd = 4
-            if existentes:
-                primeiro_achado = next(iter(existentes.values()))
-                coluna_qtd = primeiro_achado.get('coluna_qtd', 4)
-
             existentes[chave] = {
-                'linha': proxima_linha,
-                'coluna_qtd': coluna_qtd,
+                'linha': None,
+                'coluna_qtd': col_qtd_1based,
                 'qtd_linha': float(quantidade)
             }
             proxima_linha += 1
 
-        if atualizacoes:
-            sheet_mov.batch_update(atualizacoes, value_input_option='USER_ENTERED')
-
-        if linhas_para_adicionar:
-            sheet_mov.append_rows(linhas_para_adicionar, value_input_option='USER_ENTERED')
-
-        if '_CACHE_BAIXAS_DIA' in globals() and isinstance(_CACHE_BAIXAS_DIA, dict):
-            _CACHE_BAIXAS_DIA.pop(data_lote, None)
+        salvar_lote_movimentacoes(
+            planilha_mov,
+            linhas_para_adicionar,
+            atualizacoes=atualizacoes,
+        )
 
         return jsonify({
             'sucesso': True,
@@ -267,13 +405,12 @@ def salvar_lote():
             'novos': novos,
             'mensagem': (
                 f'Sucesso! {novos} novo(s) e {somados} somado(s) '
-                f'na aba {data_lote} em MOVIMENTACAO_NOMUS.'
+                f'na aba {NOME_ABA_MOVIMENTACAO} em MOVIMENTACAO_NOMUS.'
             )
         })
 
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': f'Erro ao processar: {str(e)}'})
-
 
 
 @app.route('/atualizar_status_lote_por_id', methods=['POST'])
@@ -282,60 +419,72 @@ def atualizar_status_lote_por_id():
         dados = request.get_json(force=True, silent=True) or {}
         if not dados:
             return jsonify({'sucesso': False, 'mensagem': 'Dados inválidos enviados.'}), 400
-            
+
         data_consulta = str(dados.get('data', '')).strip()
-        ids_selecionados = [str(i).strip() for i in dados.get('ids', [])]
+        ids_selecionados = [str(i).strip() for i in dados.get('ids', []) if str(i).strip()]
         novo_status = str(dados.get('status', 'Não')).strip()
-        
-        if not data_consulta or not ids_selecionados:
+
+        if not ids_selecionados:
             return jsonify({'sucesso': False, 'mensagem': 'Nenhum item selecionado.'}), 400
-            
+
         gc = conectar_google_sheets()
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
-            
+
         planilha = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
-        
-        try:
-            aba = planilha.worksheet(data_consulta)
-        except Exception:
-            return jsonify({'sucesso': False, 'mensagem': f'Aba da data {data_consulta} não encontrada.'}), 400
-            
-        linhas_planilha = aba.get_all_values()
+        aba = obter_aba_movimentacoes(planilha, criar=False)
+        if not aba:
+            return jsonify({'sucesso': False, 'mensagem': f'Aba "{NOME_ABA_MOVIMENTACAO}" não encontrada.'}), 400
+
+        linhas_planilha = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
         if not linhas_planilha or len(linhas_planilha) < 2:
             return jsonify({'sucesso': False, 'mensagem': 'A planilha está vazia.'}), 400
-            
-        cabecalhos = [str(c).strip().upper() for c in linhas_planilha[0]]
-        
+
+        cabecalhos = [_norm_col(c) for c in linhas_planilha[0]]
+
         if "ID" not in cabecalhos or "STATUS" not in cabecalhos:
             return jsonify({'sucesso': False, 'mensagem': 'Colunas ID ou STATUS não encontradas na planilha.'}), 400
-            
+
         col_id_idx = cabecalhos.index("ID") + 1
         col_status_idx = cabecalhos.index("STATUS") + 1
-        
+        col_data_idx = cabecalhos.index("DATA") + 1 if "DATA" in cabecalhos else None
+
+        data_alvo_iso = _normalizar_data_iso(data_consulta) if data_consulta else ""
+        ids_set = set(ids_selecionados)
+
         cell_updates = []
         contador = 0
-        
-        for idx_l, linha in enumerate(linhas_planilha):
-            if idx_l == 0:
+
+        for idx_l in range(1, len(linhas_planilha)):
+            linha = linhas_planilha[idx_l]
+            if not any(linha):
                 continue
-                
+
             id_celula = str(linha[col_id_idx - 1]).strip() if len(linha) >= col_id_idx else ""
-            
-            if id_celula in ids_selecionados:
-                cell_address = gspread.utils.rowcol_to_a1(idx_l + 1, col_status_idx)
-                cell_updates.append({
-                    'range': cell_address,
-                    'values': [[novo_status]]
-                })
-                contador += 1
-                
-        # Envia todas as alterações num único pacote para o Google Sheets (Evita o erro 429)
+            if id_celula not in ids_set:
+                continue
+
+            if col_data_idx is not None and data_alvo_iso:
+                data_celula_iso = _normalizar_data_iso(linha[col_data_idx - 1]) if len(linha) >= col_data_idx else ""
+                if data_celula_iso and data_celula_iso != data_alvo_iso:
+                    continue
+
+            cell_address = gspread.utils.rowcol_to_a1(idx_l + 1, col_status_idx)
+            cell_updates.append({
+                'range': cell_address,
+                'values': [[novo_status]]
+            })
+            contador += 1
+
         if cell_updates:
-            aba.batch_update(cell_updates)
-                
+            _executar_sheets_com_retry(
+                lambda: aba.batch_update(cell_updates, value_input_option='USER_ENTERED'),
+                tentativas=3,
+            )
+            invalidar_cache_movimentacoes()
+
         return jsonify({'sucesso': True, 'mensagem': f'Status atualizado com sucesso em {contador} item(ns)!'})
-        
+
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': f'Erro interno no servidor: {str(e)}'}), 500
 
@@ -346,98 +495,79 @@ def atualizar_status_lote_por_id():
 def consultar_movimentacao():
     inicio_str = request.args.get('inicio')
     fim_str = request.args.get('fim')
-    
+
     if not inicio_str or not fim_str:
         return jsonify({'sucesso': False, 'mensagem': 'Data de início e fim são obrigatórias.'}), 400
-    
+
     try:
-        data_inicio = datetime.strptime(inicio_str.strip(), '%Y-%m-%d')
-        data_fim = datetime.strptime(fim_str.strip(), '%Y-%m-%d')
-        
+        datetime.strptime(inicio_str.strip(), '%Y-%m-%d')
+        datetime.strptime(fim_str.strip(), '%Y-%m-%d')
+
         gc = conectar_google_sheets()
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
         planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
-        todas_abas = planilha_mov.worksheets()
+        cabecalhos, resultados = consultar_movimentacoes_por_periodo(
+            planilha_mov,
+            inicio_str.strip(),
+            fim_str.strip(),
+        )
+
         lista_itens = []
+        for linha_num, data_iso, row in resultados:
+            row_id = ''
+            if "ID" in cabecalhos and len(row) > cabecalhos.index("ID"):
+                row_id = str(row[cabecalhos.index("ID")]).strip()
+            if not row_id:
+                row_id = f"{data_iso}_{linha_num - 1}"
 
-        for aba in todas_abas:
-            nome_aba_original = aba.title.strip()
-            aba_data_str = nome_aba_original.split(' ')[0]
-            if 'T' in aba_data_str:
-                aba_data_str = aba_data_str.split('T')[0]
+            codigo_val = ''
+            for h in ["CÓDIGO", "CODIGO"]:
+                if h in cabecalhos and len(row) > cabecalhos.index(h):
+                    codigo_val = str(row[cabecalhos.index(h)]).strip()
+                    break
+            if not codigo_val and len(row) > 2:
+                codigo_val = str(row[2]).strip()
 
-            try:
-                data_aba = datetime.strptime(aba_data_str, '%Y-%m-%d')
-                if data_inicio <= data_aba <= data_fim:
-                    linhas = aba.get_all_values()
-                    if not linhas or len(linhas) < 2:
-                        continue
-                    
-                    cabecalhos = [str(c).strip().upper() for c in linhas[0]]
-                    
-                    for index in range(1, len(linhas)):
-                        row = linhas[index]
-                        if not any(row):
-                            continue
-                        
-                        row_id = ''
-                        if "ID" in cabecalhos and len(row) > cabecalhos.index("ID"):
-                            row_id = str(row[cabecalhos.index("ID")]).strip()
-                        if not row_id:
-                            row_id = f"{aba_data_str}_{index}"
-                        
-                        codigo_val = ''
-                        for h in ["CÓDIGO", "CODIGO"]:
-                            if h in cabecalhos and len(row) > cabecalhos.index(h):
-                                codigo_val = str(row[cabecalhos.index(h)]).strip()
-                                break
-                        if not codigo_val and len(row) > 2:
-                            codigo_val = str(row[2]).strip()
-
+            qtd_val = 1
+            for h in ["QUANTIDADE"]:
+                if h in cabecalhos and len(row) > cabecalhos.index(h):
+                    try:
+                        qtd_val = int(float(str(row[cabecalhos.index(h)]).replace(',', '.')))
+                    except Exception:
                         qtd_val = 1
-                        for h in ["QUANTIDADE"]:
-                            if h in cabecalhos and len(row) > cabecalhos.index(h):
-                                try:
-                                    qtd_val = int(float(str(row[cabecalhos.index(h)]).replace(',', '.')))
-                                except:
-                                    qtd_val = 1
-                                break
+                    break
 
-                        tipo_val = 'Baixa Diaria'
-                        for h in ["TIPO"]:
-                            if h in cabecalhos and len(row) > cabecalhos.index(h):
-                                tipo_val = str(row[cabecalhos.index(h)]).strip()
-                                break
-                        if tipo_val == 'Baixa Diaria' and len(row) > 4:
-                            tipo_val = str(row[4]).strip()
+            tipo_val = 'Baixa Diaria'
+            for h in ["TIPO"]:
+                if h in cabecalhos and len(row) > cabecalhos.index(h):
+                    tipo_val = str(row[cabecalhos.index(h)]).strip()
+                    break
+            if not tipo_val and len(row) > 4:
+                tipo_val = str(row[4]).strip()
 
-                        # Lê o valor real do status sem forçar "Não" se estiver vazio
-                        status_val = ''
-                        for h in ["STATUS"]:
-                            if h in cabecalhos and len(row) > cabecalhos.index(h):
-                                status_val = str(row[cabecalhos.index(h)]).strip()
-                                break
+            status_val = ''
+            for h in ["STATUS"]:
+                if h in cabecalhos and len(row) > cabecalhos.index(h):
+                    status_val = str(row[cabecalhos.index(h)]).strip()
+                    break
 
-                        lista_itens.append({
-                            "ID": row_id,
-                            "Data": aba_data_str,
-                            "Código": codigo_val,
-                            "Quantidade": qtd_val,
-                            "Tipo": tipo_val,
-                            "Status": status_val,
-                            "Aba": nome_aba_original,
-                            "Linha": index + 1
-                        })
-            except ValueError:
-                continue
+            lista_itens.append({
+                "ID": row_id,
+                "Data": data_iso,
+                "Código": codigo_val,
+                "Quantidade": qtd_val,
+                "Tipo": tipo_val,
+                "Status": status_val,
+                "Aba": NOME_ABA_MOVIMENTACAO,
+                "Linha": linha_num,
+            })
 
         return jsonify({'sucesso': True, 'itens': lista_itens})
-    
+
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
-
 
 
 
@@ -445,7 +575,7 @@ def consultar_movimentacao():
 @app.route('/excluir_movimentacao', methods=['POST'])
 def excluir_movimentacao():
     dados = request.get_json(force=True, silent=True) or {}
-    data_mov = dados.get('data')
+    data_mov = str(dados.get('data') or '').strip()
     row_id = str(dados.get('id', '')).strip()
 
     if not data_mov or not row_id:
@@ -457,28 +587,43 @@ def excluir_movimentacao():
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'})
 
         planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
-        sheet_mov = planilha_mov.worksheet(data_mov)
-        
+        sheet_mov = obter_aba_movimentacoes(planilha_mov, criar=False)
+        if not sheet_mov:
+            return jsonify({'sucesso': False, 'mensagem': f'Aba "{NOME_ABA_MOVIMENTACAO}" não encontrada.'})
+
         linhas = sheet_mov.get_all_values()
         if not linhas or len(linhas) < 2:
             return jsonify({'sucesso': False, 'mensagem': 'Aba vazia.'})
-        
+
         cabecalhos = [str(c).strip().upper() for c in linhas[0]]
-        
+
         if "ID" not in cabecalhos:
             return jsonify({'sucesso': False, 'mensagem': 'Coluna ID não encontrada na planilha.'})
-            
+
         col_id_idx = cabecalhos.index("ID") + 1
+        col_data_idx = cabecalhos.index("DATA") + 1 if "DATA" in cabecalhos else None
 
         linha_encontrada = -1
         for idx in range(1, len(linhas)):
-            val_id = str(linhas[idx][col_id_idx - 1]).strip() if len(linhas[idx]) >= col_id_idx else ""
-            if val_id == row_id:
-                linha_encontrada = idx + 1
-                break
+            row = linhas[idx]
+            val_id = str(row[col_id_idx - 1]).strip() if len(row) >= col_id_idx else ""
+            if val_id != row_id:
+                continue
+
+            if col_data_idx is not None:
+                val_data = _normalizar_data_iso(row[col_data_idx - 1]) if len(row) >= col_data_idx else ""
+                if val_data and val_data != _normalizar_data_iso(data_mov):
+                    continue
+
+            linha_encontrada = idx + 1
+            break
 
         if linha_encontrada != -1:
-            sheet_mov.delete_rows(linha_encontrada)
+            _executar_sheets_com_retry(
+                lambda: sheet_mov.delete_rows(linha_encontrada),
+                tentativas=3,
+            )
+            invalidar_cache_movimentacoes()
             return jsonify({'sucesso': True, 'mensagem': 'Item excluído com sucesso da planilha!'})
         else:
             return jsonify({'sucesso': False, 'mensagem': 'Item não encontrado pelo ID na planilha.'})
@@ -490,7 +635,7 @@ def excluir_movimentacao():
 @app.route('/editar_movimentacao', methods=['POST'])
 def editar_movimentacao():
     dados = request.get_json(force=True, silent=True) or {}
-    data_mov = dados.get('data')
+    data_mov = str(dados.get('data') or '').strip()
     row_id = str(dados.get('id', '')).strip()
     nova_quantidade = dados.get('quantidade')
 
@@ -503,29 +648,46 @@ def editar_movimentacao():
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'})
 
         planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
-        sheet_mov = planilha_mov.worksheet(data_mov)
-        
+        sheet_mov = obter_aba_movimentacoes(planilha_mov, criar=False)
+        if not sheet_mov:
+            return jsonify({'sucesso': False, 'mensagem': f'Aba "{NOME_ABA_MOVIMENTACAO}" não encontrada.'})
+
         linhas = sheet_mov.get_all_values()
         if not linhas or len(linhas) < 2:
             return jsonify({'sucesso': False, 'mensagem': 'Aba vazia.'})
-        
+
         cabecalhos = [str(c).strip().upper() for c in linhas[0]]
-        
+
         if "ID" not in cabecalhos or "QUANTIDADE" not in cabecalhos:
             return jsonify({'sucesso': False, 'mensagem': 'Colunas ID ou QUANTIDADE não encontradas.'})
-            
+
         col_id_idx = cabecalhos.index("ID") + 1
         col_qtd_idx = cabecalhos.index("QUANTIDADE") + 1
+        col_data_idx = cabecalhos.index("DATA") + 1 if "DATA" in cabecalhos else None
 
         linha_encontrada = -1
         for idx in range(1, len(linhas)):
-            val_id = str(linhas[idx][col_id_idx - 1]).strip() if len(linhas[idx]) >= col_id_idx else ""
-            if val_id == row_id:
-                linha_encontrada = idx + 1
-                break
+            row = linhas[idx]
+            val_id = str(row[col_id_idx - 1]).strip() if len(row) >= col_id_idx else ""
+            if val_id != row_id:
+                continue
+
+            if col_data_idx is not None:
+                val_data = _normalizar_data_iso(row[col_data_idx - 1]) if len(row) >= col_data_idx else ""
+                if val_data and val_data != _normalizar_data_iso(data_mov):
+                    continue
+
+            linha_encontrada = idx + 1
+            break
 
         if linha_encontrada != -1:
-            sheet_mov.update_cell(linha_encontrada, col_qtd_idx, nova_quantidade)
+            qtd_tratada = _parse_qtd(nova_quantidade)
+            valor_sheet = int(qtd_tratada) if float(qtd_tratada).is_integer() else qtd_tratada
+            _executar_sheets_com_retry(
+                lambda: sheet_mov.update_cell(linha_encontrada, col_qtd_idx, valor_sheet),
+                tentativas=3,
+            )
+            invalidar_cache_movimentacoes()
             return jsonify({'sucesso': True, 'mensagem': 'Quantidade atualizada com sucesso!'})
         else:
             return jsonify({'sucesso': False, 'mensagem': 'Item não encontrado pelo ID na planilha.'})
@@ -2874,6 +3036,25 @@ def _converter_qtd_acessorio(valor):
 
 
 
+NOME_ABA_ACESSORIOS = "movimentacao"
+CABECALHO_ACESSORIOS = ["ID", "Data", "Código", "Quantidade", "Tipo", "Status", "Valor Unitário"]
+
+
+def _obter_aba_acessorios(planilha):
+    try:
+        aba = planilha.worksheet(NOME_ABA_ACESSORIOS)
+        aba_nova = False
+    except Exception:
+        aba = planilha.add_worksheet(title=NOME_ABA_ACESSORIOS, rows=2000, cols=len(CABECALHO_ACESSORIOS))
+        aba_nova = True
+
+    linhas = aba.get_all_values()
+    if not linhas:
+        aba.append_row(CABECALHO_ACESSORIOS, value_input_option="USER_ENTERED")
+        aba_nova = True
+    return aba, aba_nova
+
+
 @app.route("/salvar_lote_acessorios", methods=["POST"])
 def salvar_lote_acessorios():
     try:
@@ -2887,12 +3068,7 @@ def salvar_lote_acessorios():
         gc = conectar_google_sheets()
         planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS)
 
-        aba_nova = False
-        try:
-            aba_dia = planilha.worksheet(data_str)
-        except Exception:
-            aba_dia = planilha.add_worksheet(title=data_str, rows=500, cols=10)
-            aba_nova = True
+        aba_mov, aba_nova = _obter_aba_acessorios(planilha)
 
         tem_baixa_acessorios = any(
             str(item.get("TIPO", item.get("tipo", ""))).strip() == "Baixa Acessórios"
@@ -2900,22 +3076,24 @@ def salvar_lote_acessorios():
         )
         mapa_valores = carregar_mapa_valores_acessorios(planilha) if tem_baixa_acessorios else {}
 
-        # Mapeia linhas existentes por (CODIGO, TIPO) -> índice da linha (1-based)
+        # Mapeia linhas existentes da MESMA data por (DATA, CODIGO, TIPO) -> linha (1-based)
         existentes_map = {}
         if not aba_nova:
-            linhas_atuais = aba_dia.get_all_values()
+            linhas_atuais = aba_mov.get_all_values()
             if linhas_atuais and len(linhas_atuais) >= 2:
                 cab = [str(c).strip().upper() for c in linhas_atuais[0]]
+                idx_data = cab.index("DATA") if "DATA" in cab else 1
                 idx_cod = cab.index("CÓDIGO") if "CÓDIGO" in cab else (cab.index("CODIGO") if "CODIGO" in cab else 2)
                 idx_qtd = cab.index("QUANTIDADE") if "QUANTIDADE" in cab else 3
                 idx_tipo = cab.index("TIPO") if "TIPO" in cab else 4
                 idx_val = cab.index("VALOR UNITÁRIO") if "VALOR UNITÁRIO" in cab else 6
 
                 for i, linha in enumerate(linhas_atuais[1:], start=2):
+                    dt_ex = str(linha[idx_data]).strip() if len(linha) > idx_data else ""
                     cod_ex = str(linha[idx_cod]).strip().upper() if len(linha) > idx_cod else ""
                     tipo_ex = str(linha[idx_tipo]).strip() if len(linha) > idx_tipo else ""
-                    if cod_ex:
-                        existentes_map[(cod_ex, tipo_ex)] = {
+                    if dt_ex == data_str and cod_ex:
+                        existentes_map[(dt_ex, cod_ex, tipo_ex)] = {
                             "row": i,
                             "qtd": _converter_qtd_acessorio(linha[idx_qtd] if len(linha) > idx_qtd else 0),
                             "valor": str(linha[idx_val]).strip() if len(linha) > idx_val else "",
@@ -2944,24 +3122,32 @@ def salvar_lote_acessorios():
             else:
                 valor_unit = ""
 
-            chave = (codigo, tipo)
+            chave = (data_str, codigo, tipo)
             if chave in existentes_map:
                 info = existentes_map[chave]
                 nova_qtd = info["qtd"] + quantidade
                 info["qtd"] = nova_qtd
-                updates_celulas.append({
-                    "range": gspread.utils.rowcol_to_a1(info["row"], info["col_qtd"]),
-                    "values": [[nova_qtd]],
-                })
-                if tipo == "Baixa Acessórios" and not info["valor"] and valor_unit:
-                    info["valor"] = valor_unit
+                if info["row"] is not None:
                     updates_celulas.append({
-                        "range": gspread.utils.rowcol_to_a1(info["row"], info["col_val"]),
-                        "values": [[valor_unit]],
+                        "range": gspread.utils.rowcol_to_a1(info["row"], info["col_qtd"]),
+                        "values": [[nova_qtd]],
                     })
+                    if tipo == "Baixa Acessórios" and not info["valor"] and valor_unit:
+                        info["valor"] = valor_unit
+                        updates_celulas.append({
+                            "range": gspread.utils.rowcol_to_a1(info["row"], info["col_val"]),
+                            "values": [[valor_unit]],
+                        })
+                else:
+                    # Item já entrou em linhas_para_adicionar neste mesmo lote: soma direto na linha pendente
+                    for linha_pend in linhas_para_adicionar:
+                        if linha_pend[1] == data_str and linha_pend[2] == codigo and linha_pend[4] == tipo:
+                            linha_pend[3] = nova_qtd
+                            if tipo == "Baixa Acessórios" and not linha_pend[6] and valor_unit:
+                                linha_pend[6] = valor_unit
+                            break
             else:
                 linhas_para_adicionar.append([id_mov, data_str, codigo, quantidade, tipo, status, valor_unit])
-                # Evita duplicar dentro do próprio lote enviado
                 existentes_map[chave] = {
                     "row": None,
                     "qtd": quantidade,
@@ -2971,14 +3157,10 @@ def salvar_lote_acessorios():
                 }
 
         if updates_celulas:
-            aba_dia.batch_update(updates_celulas, value_input_option="USER_ENTERED")
+            aba_mov.batch_update(updates_celulas, value_input_option="USER_ENTERED")
 
         if linhas_para_adicionar:
-            if aba_nova:
-                cabecalho = ["ID", "Data", "Código", "Quantidade", "Tipo", "Status", "Valor Unitário"]
-                aba_dia.append_rows([cabecalho] + linhas_para_adicionar, value_input_option="USER_ENTERED")
-            else:
-                aba_dia.append_rows(linhas_para_adicionar, value_input_option="USER_ENTERED")
+            aba_mov.append_rows(linhas_para_adicionar, value_input_option="USER_ENTERED")
 
         alerta_sem_valor = ""
         if codigos_sem_valor:
@@ -2994,7 +3176,6 @@ def salvar_lote_acessorios():
         })
     except Exception as e:
         return jsonify({"sucesso": False, "mensagem": str(e)}), 500
-
 
 
 
@@ -3473,59 +3654,72 @@ def atualizar_tipo_lote_por_id():
         dados = request.get_json(force=True, silent=True) or {}
         if not dados:
             return jsonify({'sucesso': False, 'mensagem': 'Dados inválidos enviados.'}), 400
-            
+
         data_consulta = str(dados.get('data', '')).strip()
-        ids_selecionados = [str(i).strip() for i in dados.get('ids', [])]
+        ids_selecionados = [str(i).strip() for i in dados.get('ids', []) if str(i).strip()]
         novo_tipo = str(dados.get('tipo', '')).strip()
-        
-        if not data_consulta or not ids_selecionados or not novo_tipo:
+
+        if not ids_selecionados or not novo_tipo:
             return jsonify({'sucesso': False, 'mensagem': 'Dados incompletos para a alteração.'}), 400
-            
+
         gc = conectar_google_sheets()
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
-            
+
         planilha = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
-        
-        try:
-            aba = planilha.worksheet(data_consulta)
-        except Exception:
-            return jsonify({'sucesso': False, 'mensagem': f'Aba da data {data_consulta} não encontrada.'}), 400
-            
-        linhas_planilha = aba.get_all_values()
+        aba = obter_aba_movimentacoes(planilha, criar=False)
+        if not aba:
+            return jsonify({'sucesso': False, 'mensagem': f'Aba "{NOME_ABA_MOVIMENTACAO}" não encontrada.'}), 400
+
+        linhas_planilha = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
         if not linhas_planilha or len(linhas_planilha) < 2:
             return jsonify({'sucesso': False, 'mensagem': 'A planilha está vazia.'}), 400
-            
-        cabecalhos = [str(c).strip().upper() for c in linhas_planilha[0]]
-        
+
+        cabecalhos = [_norm_col(c) for c in linhas_planilha[0]]
+
         if "ID" not in cabecalhos or "TIPO" not in cabecalhos:
             return jsonify({'sucesso': False, 'mensagem': 'Colunas ID ou TIPO não encontradas na planilha.'}), 400
-            
+
         col_id_idx = cabecalhos.index("ID") + 1
         col_tipo_idx = cabecalhos.index("TIPO") + 1
-        
+        col_data_idx = cabecalhos.index("DATA") + 1 if "DATA" in cabecalhos else None
+
+        data_alvo_iso = _normalizar_data_iso(data_consulta) if data_consulta else ""
+        ids_set = set(ids_selecionados)
+
         cell_updates = []
         contador = 0
-        
-        for idx_l, linha in enumerate(linhas_planilha):
-            if idx_l == 0:
+
+        for idx_l in range(1, len(linhas_planilha)):
+            linha = linhas_planilha[idx_l]
+            if not any(linha):
                 continue
-                
+
             id_celula = str(linha[col_id_idx - 1]).strip() if len(linha) >= col_id_idx else ""
-            
-            if id_celula in ids_selecionados:
-                cell_address = gspread.utils.rowcol_to_a1(idx_l + 1, col_tipo_idx)
-                cell_updates.append({
-                    'range': cell_address,
-                    'values': [[novo_tipo]]
-                })
-                contador += 1
-                
+            if id_celula not in ids_set:
+                continue
+
+            if col_data_idx is not None and data_alvo_iso:
+                data_celula_iso = _normalizar_data_iso(linha[col_data_idx - 1]) if len(linha) >= col_data_idx else ""
+                if data_celula_iso and data_celula_iso != data_alvo_iso:
+                    continue
+
+            cell_address = gspread.utils.rowcol_to_a1(idx_l + 1, col_tipo_idx)
+            cell_updates.append({
+                'range': cell_address,
+                'values': [[novo_tipo]]
+            })
+            contador += 1
+
         if cell_updates:
-            aba.batch_update(cell_updates)
-                
+            _executar_sheets_com_retry(
+                lambda: aba.batch_update(cell_updates, value_input_option='USER_ENTERED'),
+                tentativas=3,
+            )
+            invalidar_cache_movimentacoes()
+
         return jsonify({'sucesso': True, 'mensagem': f'Tipo atualizado com sucesso em {contador} item(ns)!'})
-        
+
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': f'Erro interno no servidor: {str(e)}'}), 500
 
@@ -3536,59 +3730,71 @@ def atualizar_status_acessorios_lote():
         dados = request.get_json(force=True, silent=True) or {}
         if not dados:
             return jsonify({'sucesso': False, 'mensagem': 'Dados inválidos enviados.'}), 400
-            
+
         data_consulta = str(dados.get('data', '')).strip()
-        ids_selecionados = [str(i).strip() for i in dados.get('ids', [])]
+        ids_selecionados = [str(i).strip() for i in dados.get('ids', []) if str(i).strip()]
         novo_status = str(dados.get('status', 'Não')).strip()
-        
-        if not data_consulta or not ids_selecionados:
+
+        if not ids_selecionados:
             return jsonify({'sucesso': False, 'mensagem': 'Nenhum item selecionado.'}), 400
-            
+
         gc = conectar_google_sheets()
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
-            
+
         planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS)
-        
-        try:
-            aba = planilha.worksheet(data_consulta)
-        except Exception:
-            return jsonify({'sucesso': False, 'mensagem': f'Aba da data {data_consulta} não encontrada.'}), 400
-            
-        linhas_planilha = aba.get_all_values()
+        aba, aba_nova = _obter_aba_acessorios(planilha)
+        if aba_nova:
+            return jsonify({'sucesso': False, 'mensagem': 'A planilha está vazia.'}), 400
+
+        linhas_planilha = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
         if not linhas_planilha or len(linhas_planilha) < 2:
             return jsonify({'sucesso': False, 'mensagem': 'A planilha está vazia.'}), 400
-            
-        cabecalhos = [str(c).strip().upper() for c in linhas_planilha[0]]
-        
+
+        cabecalhos = [_norm_col(c) for c in linhas_planilha[0]]
+
         if "ID" not in cabecalhos or "STATUS" not in cabecalhos:
             return jsonify({'sucesso': False, 'mensagem': 'Colunas ID ou STATUS não encontradas na planilha.'}), 400
-            
+
         col_id_idx = cabecalhos.index("ID") + 1
         col_status_idx = cabecalhos.index("STATUS") + 1
-        
+        col_data_idx = cabecalhos.index("DATA") + 1 if "DATA" in cabecalhos else None
+
+        data_alvo_iso = _normalizar_data_iso(data_consulta) if data_consulta else ""
+        ids_set = set(ids_selecionados)
+
         cell_updates = []
         contador = 0
-        
-        for idx_l, linha in enumerate(linhas_planilha):
-            if idx_l == 0:
+
+        for idx_l in range(1, len(linhas_planilha)):
+            linha = linhas_planilha[idx_l]
+            if not any(linha):
                 continue
-                
+
             id_celula = str(linha[col_id_idx - 1]).strip() if len(linha) >= col_id_idx else ""
-            
-            if id_celula in ids_selecionados:
-                cell_address = gspread.utils.rowcol_to_a1(idx_l + 1, col_status_idx)
-                cell_updates.append({
-                    'range': cell_address,
-                    'values': [[novo_status]]
-                })
-                contador += 1
-                
+            if id_celula not in ids_set:
+                continue
+
+            if col_data_idx is not None and data_alvo_iso:
+                data_celula_iso = _normalizar_data_iso(linha[col_data_idx - 1]) if len(linha) >= col_data_idx else ""
+                if data_celula_iso and data_celula_iso != data_alvo_iso:
+                    continue
+
+            cell_address = gspread.utils.rowcol_to_a1(idx_l + 1, col_status_idx)
+            cell_updates.append({
+                'range': cell_address,
+                'values': [[novo_status]]
+            })
+            contador += 1
+
         if cell_updates:
-            aba.batch_update(cell_updates)
-                
+            _executar_sheets_com_retry(
+                lambda: aba.batch_update(cell_updates, value_input_option='USER_ENTERED'),
+                tentativas=3,
+            )
+
         return jsonify({'sucesso': True, 'mensagem': f'Status atualizado com sucesso em {contador} acessório(s)!'})
-        
+
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': f'Erro interno no servidor: {str(e)}'}), 500
 
