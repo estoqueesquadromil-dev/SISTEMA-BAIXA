@@ -1327,7 +1327,54 @@ def exportar_excel_ordens():
             return "Nenhuma ordem encontrada com os filtros selecionados para exportar.", 404
 
         cabecalhos = [_norm_col(c) for c in linhas[0]]
-        idx_data = cabecalhos.index("DATA") if "
+        idx_data = cabecalhos.index("DATA") if "DATA" in cabecalhos else 1
+        idx_cod = next((i for i, c in enumerate(cabecalhos) if c in ("CODIGO PRINCIPAL", "CODIGO")), 2)
+        idx_qtd = next((i for i, c in enumerate(cabecalhos) if c in ("QUANTIDADE ORDEM", "QUANTIDADE")), 3)
+        idx_status = next((i for i, c in enumerate(cabecalhos) if c in ("STATUS", "FEITO")), 4)
+
+        dados_excel = []
+        for row in linhas[1:]:
+            if not any(row):
+                continue
+
+            data_row = _normalizar_data_iso(row[idx_data] if len(row) > idx_data else "")
+            if data_filtro and data_row != data_filtro:
+                continue
+
+            codigo_principal = str(row[idx_cod]).strip() if len(row) > idx_cod else ''
+            if not codigo_principal:
+                continue
+
+            quantidade_ordem = row[idx_qtd] if len(row) > idx_qtd else 0
+            status_val = str(row[idx_status]).strip().lower() if len(row) > idx_status else ''
+            status_feito = status_val in ['true', 'sim', '1', 'yes', 'feito']
+
+            if status_filtro == 'pendentes' and status_feito:
+                continue
+            if status_filtro == 'feitos' and not status_feito:
+                continue
+
+            dados_excel.append({
+                "Data": data_row,
+                "Código Principal": codigo_principal,
+                "Quantidade Ordem": quantidade_ordem,
+                "Status": "Feito" if status_feito else "Pendente"
+            })
+
+        if not dados_excel:
+            return "Nenhuma ordem encontrada com os filtros selecionados para exportar.", 404
+
+        df = pd.DataFrame(dados_excel)
+        csv_data = df.to_csv(index=False, sep=';', encoding='utf-8-sig')
+
+        nome_arquivo = f"ordens_{data_filtro}_{status_filtro}.csv" if data_filtro else f"ordens_criadas_{status_filtro}.csv"
+        return Response(
+            csv_data,
+            mimetype="text/csv",
+            headers={"Content-disposition": f"attachment; filename={nome_arquivo}"}
+        )
+    except Exception as e:
+        return f"Erro ao exportar: {str(e)}", 500
 
 
 # ==========================================
