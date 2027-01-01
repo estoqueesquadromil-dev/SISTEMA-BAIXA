@@ -8,7 +8,7 @@
     
 
     
-    <style>
+<style>
 
 
 
@@ -172,15 +172,14 @@
         th, td { padding: 8px 6px; border: 1px solid #ddd; text-align: left; font-size: 13px; word-wrap: break-word; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         th { background-color: #0056b3; color: white; font-size: 13px; }
         
-        /* Larguras personalizadas para a tabela de consulta */
+        /* Larguras personalizadas para a tabela de consulta (7 colunas) */
         #tabela-consulta th:nth-child(1), #tabela-consulta td:nth-child(1) { width: 40px; text-align: center; white-space: normal; } /* Checkbox */
         #tabela-consulta th:nth-child(2), #tabela-consulta td:nth-child(2) { width: 95px; } /* Data */
         #tabela-consulta th:nth-child(3), #tabela-consulta td:nth-child(3) { width: 110px; font-weight: bold; } /* Código */
         #tabela-consulta th:nth-child(4), #tabela-consulta td:nth-child(4) { width: 65px; text-align: center; } /* Quantidade */
         #tabela-consulta th:nth-child(5), #tabela-consulta td:nth-child(5) { width: 120px; } /* Tipo */
-        #tabela-consulta th:nth-child(6), #tabela-consulta td:nth-child(6) { width: 100px; text-align: center; } /* Status ERP */
-        #tabela-consulta th:nth-child(7), #tabela-consulta td:nth-child(7) { width: 65px; text-align: center; } /* Status Baixa */
-        #tabela-consulta th:nth-child(8), #tabela-consulta td:nth-child(8) { width: 110px; text-align: center; white-space: normal; } /* Ações */
+        #tabela-consulta th:nth-child(6), #tabela-consulta td:nth-child(6) { width: 100px; text-align: center; } /* Status */
+        #tabela-consulta th:nth-child(7), #tabela-consulta td:nth-child(7) { width: 110px; text-align: center; white-space: normal; } /* Ações */
 
         .btn-acao { padding: 4px 6px; font-size: 11px; border: none; border-radius: 4px; cursor: pointer; color: white; margin-right: 2px; display: inline-block; }
         .btn-editar { background-color: #ffc107; color: #333; }
@@ -614,7 +613,7 @@
                         </th>
                         <th style="padding: 10px; border: 1px solid #ddd;">Data</th>
                         <th style="padding: 10px; border: 1px solid #ddd;">Código Principal</th>
-                        <th style="padding: 10px; border: 1px실 solid #ddd;">Quantidade Ordem</th>
+                        <th style="padding: 10px; border: 1px solid #ddd;">Quantidade Ordem</th>
                         <th style="padding: 10px; border: 1px solid #ddd; text-align: center;">Status</th>
                         <th style="padding: 10px; border: 1px solid #ddd; text-align: center;">Ações</th>
                     </tr>
@@ -1058,7 +1057,7 @@
         </label>
         <textarea id="input-lote-saldo-acessorios" rows="4" placeholder="Cole aqui as linhas copiadas do ERP (Código e Saldo)..." style="width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; font-family: monospace;"></textarea>
         <div style="text-align: right; margin-top: 10px;">
-            <button class="btn-pesquisar" style="background-color: #28a745; height: 38px;" onclick="processarSaldoLoteAcessorio()">Salvar Saldo em Lote</button>
+            <button class="btn-pesquisar" style="background-color: #28a745; height: 38px;" onclick="processarSaldoLoteAcessorio(this)">Salvar Saldo em Lote</button>
         </div>
     </div>
 
@@ -1265,7 +1264,7 @@
             </div>
         </div>   
     </div>
-</div>
+
 
 <!-- PAINEL USUÁRIO -->
 <div id="painel-usuario" class="painel">
@@ -1345,6 +1344,18 @@
     
     
 <script>
+
+
+function escapeHtml(valor) {
+    return String(valor ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+    
 
 let dadosOrdensCache = [];
 let produtoSelecionadoCache = null;
@@ -2013,24 +2024,6 @@ function mudarAba(aba, btn) {
 
     
 
-document.addEventListener("DOMContentLoaded", function() {
-    let hoje = new Date().toISOString().split('T')[0];
-    let inicioMes = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0];
-    
-    if(document.getElementById('filtro-inicio-rec')) {
-        document.getElementById('filtro-inicio-rec').value = inicioMes;
-        document.getElementById('filtro-fim-rec').value = hoje;
-       
-    }
-
-    if(document.getElementById('data-rec-conferidos')) document.getElementById('data-rec-conferidos').value = hoje;
-    if(document.getElementById('data-rec-nomus')) document.getElementById('data-rec-nomus').value = hoje;
-    
-    if (typeof configurarAutocompleteRec === 'function') {
-        configurarAutocompleteRec('input-rec-conferidos', 'res-rec-conferidos');
-        configurarAutocompleteRec('input-rec-nomus', 'res-rec-nomus');
-    }
-});
 
     
 function processarValidacaoSucata() {
@@ -2522,21 +2515,31 @@ async function excluirConsulta(data, rowId, codigo) {
 
 
     
+let carregandoInventario = false;
+
 async function carregarInventario() {
-    let dataInicio = document.getElementById('data-inicio-inv').value;
-    let dataFim = document.getElementById('data-fim-inv').value;
-    let tbody = document.querySelector('#tabela-inventario tbody');
+    if (carregandoInventario) return;
+
+    const dataInicio = document.getElementById('data-inicio-inv').value;
+    const dataFim = document.getElementById('data-fim-inv').value;
+    const tbody = document.querySelector('#tabela-inventario tbody');
 
     if (!dataInicio || !dataFim) {
         alert('Selecione a data de início e fim.');
         return;
     }
 
+    carregandoInventario = true;
     tbody.innerHTML = '<tr><td colspan="8" style="text-align: center;">A carregar inventário...</td></tr>';
 
     try {
-        let resposta = await fetch(`/consultar_inventario_periodo?inicio=${dataInicio}&fim=${dataFim}`);
-        let resultado = await resposta.json();
+        const url = `/consultar_inventario_periodo?inicio=${encodeURIComponent(dataInicio)}&fim=${encodeURIComponent(dataFim)}`;
+        const resposta = await fetch(url);
+        if (!resposta.ok) {
+            throw new Error(`HTTP ${resposta.status}`);
+        }
+
+        const resultado = await resposta.json();
 
         if (!resultado.sucesso || !resultado.itens || resultado.itens.length === 0) {
             tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; color: #777;">Nenhum item encontrado neste período.</td></tr>';
@@ -2544,45 +2547,39 @@ async function carregarInventario() {
             return;
         }
 
-        // Regra definitiva e exata:
         dadosInventarioCache = resultado.itens.filter(item => {
-            let tipo = (item.Tipo || '').trim().toLowerCase();
-            let statusBaixa = (item.Status || '').trim().toLowerCase(); // Status vindo de Consultar Baixas
+            const tipo = (item.Tipo || '').trim().toLowerCase();
+            const statusBaixa = (item.Status || '').trim().toLowerCase();
 
-            // 1. Bloqueia campos vazios ou números soltos
             if (tipo === '' || !isNaN(tipo)) {
                 return false;
             }
 
-            // 2. "Baixa Diaria" NUNCA deve aparecer de forma alguma no inventário
             if (tipo === 'baixa diaria' || tipo === 'baixa diária' || tipo.includes('baixa diária') || tipo.includes('baixa diaria')) {
                 return false;
             }
 
-            // 3. "Aproveitamento de Sucata" SÓ APARECE se o status da baixa for EXATAMENTE 'sim'
-            let isSucata = tipo.includes('sucata') || tipo.includes('aproveitamento');
-            if (isSucata) {
-                if (statusBaixa !== 'sim') {
-                    return false; 
-                }
+            const isSucata = tipo.includes('sucata') || tipo.includes('aproveitamento');
+            if (isSucata && statusBaixa !== 'sim') {
+                return false;
             }
 
-            // 4. Todos os outros tipos entram obrigatoriamente, independentemente de status
             return true;
         });
 
         filtrarTabelaInventario();
 
-        // Valida o saldo ERP automaticamente logo após carregar e filtrar
         if (typeof validarSaldoERP === 'function') {
             validarSaldoERP();
         }
-
     } catch (err) {
         console.error(err);
         tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; color: red;">Erro ao carregar dados do inventário.</td></tr>';
+    } finally {
+        carregandoInventario = false;
     }
 }
+
 
     
 
@@ -4637,21 +4634,6 @@ async function excluirAcessorio(data, id) {
 }
 
 
-document.addEventListener("DOMContentLoaded", function() {
-    let hoje = new Date().toISOString().split('T')[0];
-    let inicioMes = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0];
-    
-    if(document.getElementById('filtro-inicio-rec')) {
-        document.getElementById('filtro-inicio-rec').value = inicioMes;
-        document.getElementById('filtro-fim-rec').value = hoje;
-    }
-
-    if(document.getElementById('data-rec-conferidos')) document.getElementById('data-rec-conferidos').value = hoje;
-    if(document.getElementById('data-rec-nomus')) document.getElementById('data-rec-nomus').value = hoje;
-    
-    configurarAutocompleteRec('input-rec-conferidos', 'res-rec-conferidos');
-    configurarAutocompleteRec('input-rec-nomus', 'res-rec-nomus');
-});
 
     
 
@@ -5331,74 +5313,6 @@ async function carregarListaUsuarios() {
 }
 
 
-async function aoClicarAdicionarBaixa() {
-    const dataMov = document.getElementById('data-lote')?.value?.trim() || '';
-    const codigo = inputCodigo.value.trim().toUpperCase();
-    const qtdRaw = inputQtd.value.trim().replace(',', '.');
-    const quantidade = parseFloat(qtdRaw);
-    const tipo = document.getElementById('input-tipo').value;
-
-    if (!codigo) {
-        alert('Informe o código do produto.');
-        inputCodigo.focus();
-        return;
-    }
-    if (isNaN(quantidade) || quantidade <= 0) {
-        alert('Informe uma quantidade válida.');
-        inputQtd.focus();
-        return;
-    }
-
-    // 1. Verifica na lista atual da tela (mesmo código + tipo)
-    const existente = itensSelecionados.find(
-        i => i.CODIGO.toUpperCase() === codigo && i.TIPO === tipo
-    );
-    const qtdNaLista = existente ? Number(existente.QUANTIDADE || 0) : 0;
-
-    // 2. Verifica na planilha do dia
-    let infoPlanilha = { existe: false, ocorrencias: 0, saldo_planilha: 0 };
-    if (dataMov) {
-        try {
-            const resp = await fetch('/verificar_baixa_existente', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ data: dataMov, codigo, tipo, quantidade })
-            });
-            const json = await resp.json();
-            if (json.sucesso) infoPlanilha = json;
-        } catch (err) {
-            console.error('Falha ao verificar duplicidade:', err);
-        }
-    }
-
-    const saldoPlanilha = Number(infoPlanilha.saldo_planilha || 0);
-    const saldoBase = saldoPlanilha + qtdNaLista;
-    const saldoFinal = Number((saldoBase + quantidade).toFixed(4));
-
-    if (existente || infoPlanilha.existe) {
-        const confirmou = await abrirModalConfirmacaoDuplicidade({
-            codigo,
-            dataMov,
-            tipo,
-            quantidade,
-            saldoBase,
-            saldoFinal
-        });
-        if (!confirmou) return;
-    }
-
-    if (existente) {
-        existente.QUANTIDADE = Number((qtdNaLista + quantidade).toFixed(4));
-    } else {
-        itensSelecionados.push({ CODIGO: codigo, QUANTIDADE: quantidade, TIPO: tipo });
-    }
-
-    inputCodigo.value = '';
-    inputQtd.value = '';
-    divResultados.innerHTML = '';
-    atualizarTabela();
-    inputCodigo.focus();
-}
 
 function abrirModalConfirmacaoDuplicidade({ codigo, dataMov, tipo, quantidade, saldoBase, saldoFinal }) {
     return new Promise(resolve => {
@@ -5455,9 +5369,7 @@ async function excluirUsuarioPlanilha(idUsuario, loginUsuario) {
     }
 }
 
-document.addEventListener("DOMContentLoaded", function() {
-    atualizarInterfaceUsuarioLogado();
-});    
+   
 
 </script>
 
