@@ -983,56 +983,87 @@ def buscar_dados_ordens():
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
 
+NOME_ABA_ORDENS = "ordens"
+CABECALHO_ORDENS = ["ID", "Data", "Código Principal", "Quantidade Ordem", "Status"]
+
+
+def _obter_aba_ordens(planilha, criar=True):
+    try:
+        aba = _executar_sheets_com_retry(
+            lambda: planilha.worksheet(NOME_ABA_ORDENS),
+            tentativas=2,
+        )
+    except gspread.exceptions.WorksheetNotFound:
+        if not criar:
+            return None
+        aba = _executar_sheets_com_retry(
+            lambda: planilha.add_worksheet(
+                title=NOME_ABA_ORDENS,
+                rows="5000",
+                cols=str(len(CABECALHO_ORDENS)),
+            ),
+            tentativas=2,
+        )
+        _executar_sheets_com_retry(
+            lambda: aba.append_row(CABECALHO_ORDENS, value_input_option="USER_ENTERED"),
+            tentativas=2,
+        )
+        return aba
+
+    linhas = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
+    if not linhas and criar:
+        _executar_sheets_com_retry(
+            lambda: aba.append_row(CABECALHO_ORDENS, value_input_option="USER_ENTERED"),
+            tentativas=2,
+        )
+    return aba
+
+
 @app.route('/salvar_ordem_producao', methods=['POST'])
 def salvar_ordem_producao():
     try:
         dados = request.get_json(force=True, silent=True) or {}
-        data_hoje = dados.get('data')
+        data_hoje = _normalizar_data_iso(dados.get('data')) or str(dados.get('data', '')).strip()
         itens_ordem = dados.get('itens', [])
-        
+
         if not data_hoje or not itens_ordem:
             return jsonify({'sucesso': False, 'mensagem': 'Dados incompletos para salvar a ordem.'}), 400
-            
+
         gc = conectar_google_sheets()
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
-            
-        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
-        
-        import uuid
-        try:
-            aba_dia = planilha.worksheet(data_hoje)
-        except:
-            aba_dia = planilha.add_worksheet(title=data_hoje, rows="1000", cols="5")
-            # Adicionamos "ID" na primeira coluna da ordem
-            aba_dia.append_row(["ID", "Data", "Código Principal", "Quantidade Ordem", "Status"])
-            
+
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS, gc=gc)
+        aba = _obter_aba_ordens(planilha, criar=True)
+
         ordens_unicas = {}
         for item in itens_ordem:
-            cod_prin = item.get('CodigoPrincipal', '')
+            cod_prin = str(item.get('CodigoPrincipal', '')).strip()
             qtd_ord = item.get('QuantidadeOrdem', 0)
             if cod_prin:
                 ordens_unicas[cod_prin] = qtd_ord
 
+        linhas_para_adicionar = []
         for cod_prin, qtd_ord in ordens_unicas.items():
-            row_id = str(uuid.uuid4())[:8] # ID único para a ordem
-            aba_dia.append_row([
+            row_id = str(uuid.uuid4())[:8]
+            linhas_para_adicionar.append([
                 row_id,
                 data_hoje,
                 cod_prin,
                 qtd_ord,
                 "Não"
             ])
-            
-        return jsonify({'sucesso': True, 'mensagem': f'Ordem de produção registada com sucesso na aba {data_hoje}!'})
+
+        if linhas_para_adicionar:
+            _executar_sheets_com_retry(
+                lambda: aba.append_rows(linhas_para_adicionar, value_input_option="USER_ENTERED"),
+                tentativas=3,
+            )
+
+        return jsonify({'sucesso': True, 'mensagem': f'Ordem de produção registada com sucesso na aba {NOME_ABA_ORDENS}!'})
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
 
-
-
-# ==========================================
-# NOVAS ROTAS PARA O MÓDULO "ORDENS CRIADAS"
-# ==========================================
 
 # ==========================================
 # NOVAS ROTAS PARA O MÓDULO "ORDENS CRIADAS"
@@ -1042,94 +1073,77 @@ def salvar_ordem_producao():
 def listar_ordens_criadas():
     inicio_str = request.args.get('inicio')
     fim_str = request.args.get('fim')
-    
+
     if not inicio_str or not fim_str:
         return jsonify({'sucesso': False, 'mensagem': 'Data de início e fim são obrigatórias.'}), 400
-    
+
     try:
         data_inicio = datetime.strptime(inicio_str.strip(), '%Y-%m-%d')
         data_fim = datetime.strptime(fim_str.strip(), '%Y-%m-%d')
-        
+
         gc = conectar_google_sheets()
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha_ordens = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
-        todas_abas = planilha_ordens.worksheets()
-        lista_ordens = []
+        planilha_ordens = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS, gc=gc)
+        aba = _obter_aba_ordens(planilha_ordens, criar=False)
+        if not aba:
+            return jsonify({'sucesso': True, 'ordens': []})
 
-        for aba in todas_abas:
-            nome_aba_original = aba.title.strip()
-            if nome_aba_original.upper() == "LIXEIRA":
+        linhas = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
+        if not linhas or len(linhas) < 2:
+            return jsonify({'sucesso': True, 'ordens': []})
+
+        cabecalhos = [_norm_col(c) for c in linhas[0]]
+        idx_id = cabecalhos.index("ID") if "ID" in cabecalhos else 0
+        idx_data = cabecalhos.index("DATA") if "DATA" in cabecalhos else 1
+        idx_cod = next((i for i, c in enumerate(cabecalhos) if c in ("CODIGO PRINCIPAL", "CODIGO")), 2)
+        idx_qtd = next((i for i, c in enumerate(cabecalhos) if c in ("QUANTIDADE ORDEM", "QUANTIDADE")), 3)
+        idx_status = next((i for i, c in enumerate(cabecalhos) if c in ("STATUS", "FEITO")), 4)
+
+        lista_ordens = []
+        for index in range(1, len(linhas)):
+            row = linhas[index]
+            if not any(row):
                 continue
-                
-            aba_data_str = nome_aba_original.split(' ')[0]
-            if 'T' in aba_data_str:
-                aba_data_str = aba_data_str.split('T')[0]
+
+            data_row_str = _normalizar_data_iso(row[idx_data] if len(row) > idx_data else "")
+            if not data_row_str:
+                continue
 
             try:
-                data_aba = datetime.strptime(aba_data_str, '%Y-%m-%d')
-                if data_inicio <= data_aba <= data_fim:
-                    linhas = aba.get_all_values()
-                    if not linhas or len(linhas) < 2:
-                        continue
-                    
-                    cabecalhos = [str(c).strip().upper() for c in linhas[0]]
-                    
-                    for index in range(1, len(linhas)):
-                        row = linhas[index]
-                        if not any(row):
-                            continue
-                        
-                        # Lê diretamente o ID único da coluna ID gerada na planilha
-                        row_id = ''
-                        if "ID" in cabecalhos and len(row) > cabecalhos.index("ID"):
-                            row_id = str(row[cabecalhos.index("ID")]).strip()
-                        
-                        # Fallback de segurança caso a linha antiga não tenha ID
-                        if not row_id:
-                            row_id = f"{nome_aba_original}|{index + 1}"
-
-                        codigo_principal = ''
-                        for h in ["CÓDIGO PRINCIPAL", "CODIGO PRINCIPAL", "CÓDIGO", "CODIGO"]:
-                            if h in cabecalhos and len(row) > cabecalhos.index(h):
-                                codigo_principal = str(row[cabecalhos.index(h)]).strip()
-                                break
-
-                        qtd_ordem = 1
-                        for h in ["QUANTIDADE ORDEM", "QUANTIDADE"]:
-                            if h in cabecalhos and len(row) > cabecalhos.index(h):
-                                try:
-                                    qtd_ordem = int(float(str(row[cabecalhos.index(h)]).replace(',', '.')))
-                                except:
-                                    qtd_ordem = 1
-                                break
-
-                        feito_val = False
-                        for h in ["FEITO", "STATUS"]:
-                            if h in cabecalhos and len(row) > cabecalhos.index(h):
-                                val = str(row[cabecalhos.index(h)]).strip()
-                                if val.lower() in ['sim', 'true', '1', 'feito']:
-                                    feito_val = True
-                                break
-
-                        lista_ordens.append({
-                            "id": row_id,
-                            "data": aba_data_str,
-                            "codigoPrincipal": codigo_principal,
-                            "quantidadeOrdem": qtd_ordem,
-                            "feito": feito_val
-                        })
+                data_row = datetime.strptime(data_row_str, '%Y-%m-%d')
             except ValueError:
                 continue
 
+            if not (data_inicio <= data_row <= data_fim):
+                continue
+
+            row_id = str(row[idx_id]).strip() if len(row) > idx_id else ""
+            if not row_id:
+                row_id = f"{NOME_ABA_ORDENS}|{index + 1}"
+
+            codigo_principal = str(row[idx_cod]).strip() if len(row) > idx_cod else ""
+            try:
+                qtd_ordem = int(float(str(row[idx_qtd]).replace(',', '.'))) if len(row) > idx_qtd else 1
+            except Exception:
+                qtd_ordem = 1
+
+            status_raw = str(row[idx_status]).strip().lower() if len(row) > idx_status else ""
+            feito_val = status_raw in ('sim', 'true', '1', 'feito')
+
+            lista_ordens.append({
+                "id": row_id,
+                "data": data_row_str,
+                "codigoPrincipal": codigo_principal,
+                "quantidadeOrdem": qtd_ordem,
+                "feito": feito_val
+            })
+
         return jsonify({'sucesso': True, 'ordens': lista_ordens})
-    
+
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
-
-
-
 
 
 # 1. Rota unitária (caso queira manter)
@@ -1139,33 +1153,39 @@ def alternar_status_ordem():
         dados = request.get_json(force=True, silent=True) or {}
         id_ordem = str(dados.get('id', '')).strip()
         feito_val = dados.get('feito', False)
-        
+
         gc = conectar_google_sheets()
-        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
-        
-        for aba in planilha.worksheets():
-            if aba.title.upper() in ["LIXEIRA", "DADOS"]:
-                continue
-            linhas = aba.get_all_values()
-            if not linhas or len(linhas) < 2:
-                continue
-            cabecalhos = [str(c).strip().upper() for c in linhas[0]]
-            if "ID" not in cabecalhos:
-                continue
-            
-            col_id_idx = cabecalhos.index("ID") + 1
-            for idx, row in enumerate(linhas[1:], start=2):
-                val_id = str(row[col_id_idx - 1]).strip() if len(row) >= col_id_idx else ""
-                if val_id == id_ordem:
-                    if "STATUS" not in cabecalhos and "FEITO" not in cabecalhos:
-                        col_status_idx = len(cabecalhos) + 1
-                        aba.update_cell(1, col_status_idx, "Status")
-                    else:
-                        col_status_idx = cabecalhos.index("STATUS") + 1 if "STATUS" in cabecalhos else cabecalhos.index("FEITO") + 1
-                    
-                    aba.update_cell(idx, col_status_idx, "Sim" if feito_val else "Não")
-                    return jsonify({'sucesso': True, 'mensagem': 'Status atualizado com sucesso!'})
-                    
+        if not gc:
+            return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
+
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS, gc=gc)
+        aba = _obter_aba_ordens(planilha, criar=False)
+        if not aba:
+            return jsonify({'sucesso': False, 'mensagem': f'Aba "{NOME_ABA_ORDENS}" não encontrada.'}), 404
+
+        linhas = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
+        if not linhas or len(linhas) < 2:
+            return jsonify({'sucesso': False, 'mensagem': 'ID da ordem não encontrado na planilha.'}), 404
+
+        cabecalhos = [_norm_col(c) for c in linhas[0]]
+        if "ID" not in cabecalhos:
+            return jsonify({'sucesso': False, 'mensagem': 'Coluna ID não encontrada na planilha.'}), 400
+
+        col_id_idx = cabecalhos.index("ID") + 1
+        col_status_idx = next((i + 1 for i, c in enumerate(cabecalhos) if c in ("STATUS", "FEITO")), None)
+        if not col_status_idx:
+            col_status_idx = len(cabecalhos) + 1
+            _executar_sheets_com_retry(lambda: aba.update_cell(1, col_status_idx, "Status"), tentativas=2)
+
+        for idx, row in enumerate(linhas[1:], start=2):
+            val_id = str(row[col_id_idx - 1]).strip() if len(row) >= col_id_idx else ""
+            if val_id == id_ordem:
+                _executar_sheets_com_retry(
+                    lambda: aba.update_cell(idx, col_status_idx, "Sim" if feito_val else "Não"),
+                    tentativas=3,
+                )
+                return jsonify({'sucesso': True, 'mensagem': 'Status atualizado com sucesso!'})
+
         return jsonify({'sucesso': False, 'mensagem': 'ID da ordem não encontrado na planilha.'}), 404
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
@@ -1178,98 +1198,111 @@ def atualizar_status_lote_ordens_por_id():
         dados = request.get_json(force=True, silent=True) or {}
         if not dados:
             return jsonify({'sucesso': False, 'mensagem': 'Dados inválidos.'}), 400
-            
-        data_consulta = str(dados.get('data', '')).strip()
-        ids_selecionados = [str(i).strip() for i in dados.get('ids', [])]
+
+        data_consulta = _normalizar_data_iso(dados.get('data', ''))
+        ids_selecionados = [str(i).strip() for i in dados.get('ids', []) if str(i).strip()]
         novo_status = str(dados.get('status', 'Não')).strip()
-        
-        if not data_consulta or not ids_selecionados:
+
+        if not ids_selecionados:
             return jsonify({'sucesso': False, 'mensagem': 'Nenhum item selecionado.'}), 400
-            
+
         gc = conectar_google_sheets()
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
-            
-        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
-        
-        try:
-            aba = planilha.worksheet(data_consulta)
-        except Exception:
-            return jsonify({'sucesso': False, 'mensagem': f'Aba da data {data_consulta} não encontrada.'}), 400
-            
-        linhas_planilha = aba.get_all_values()
+
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS, gc=gc)
+        aba = _obter_aba_ordens(planilha, criar=False)
+        if not aba:
+            return jsonify({'sucesso': False, 'mensagem': f'Aba "{NOME_ABA_ORDENS}" não encontrada.'}), 404
+
+        linhas_planilha = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
         if not linhas_planilha or len(linhas_planilha) < 2:
             return jsonify({'sucesso': False, 'mensagem': 'A planilha está vazia.'}), 400
-            
-        cabecalhos = [str(c).strip().upper() for c in linhas_planilha[0]]
-        
+
+        cabecalhos = [_norm_col(c) for c in linhas_planilha[0]]
         if "ID" not in cabecalhos:
             return jsonify({'sucesso': False, 'mensagem': 'Coluna ID não encontrada na planilha.'}), 400
-            
-        col_status_idx = None
-        for h in ["STATUS", "FEITO"]:
-            if h in cabecalhos:
-                col_status_idx = cabecalhos.index(h) + 1
-                break
+
+        col_status_idx = next((i + 1 for i, c in enumerate(cabecalhos) if c in ("STATUS", "FEITO")), None)
         if not col_status_idx:
             col_status_idx = len(cabecalhos) + 1
-            aba.update_cell(1, col_status_idx, "Status")
-            
+            _executar_sheets_com_retry(lambda: aba.update_cell(1, col_status_idx, "Status"), tentativas=2)
+
         col_id_idx = cabecalhos.index("ID") + 1
+        col_data_idx = cabecalhos.index("DATA") + 1 if "DATA" in cabecalhos else None
+        ids_set = set(ids_selecionados)
         cell_updates = []
-        
+
         for idx_l, linha in enumerate(linhas_planilha[1:], start=2):
             id_celula = str(linha[col_id_idx - 1]).strip() if len(linha) >= col_id_idx else ""
-            if id_celula in ids_selecionados:
-                cell_address = gspread.utils.rowcol_to_a1(idx_l, col_status_idx)
-                cell_updates.append({
-                    'range': cell_address,
-                    'values': [[novo_status]]
-                })
-                
+            if id_celula not in ids_set:
+                continue
+
+            if col_data_idx is not None and data_consulta:
+                data_celula = _normalizar_data_iso(linha[col_data_idx - 1]) if len(linha) >= col_data_idx else ""
+                if data_celula and data_celula != data_consulta:
+                    continue
+
+            cell_address = gspread.utils.rowcol_to_a1(idx_l, col_status_idx)
+            cell_updates.append({
+                'range': cell_address,
+                'values': [[novo_status]]
+            })
+
         if cell_updates:
-            aba.batch_update(cell_updates)
-                
+            _executar_sheets_com_retry(
+                lambda: aba.batch_update(cell_updates, value_input_option='USER_ENTERED'),
+                tentativas=3,
+            )
+
         return jsonify({'sucesso': True, 'mensagem': 'Status atualizado em lote com sucesso!'})
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
-
-
-
-
 
 
 @app.route('/excluir_ordem_criada', methods=['POST'])
 def excluir_ordem_criada():
     try:
         dados = request.get_json(force=True, silent=True) or {}
-        id_ordem = dados.get('id', '') # Formato recebido: "YYYY-MM-DD|linha"
-        
-        if '|' not in id_ordem:
+        id_ordem = str(dados.get('id', '')).strip()
+
+        if not id_ordem:
             return jsonify({'sucesso': False, 'mensagem': 'ID de ordem inválido.'}), 400
-            
-        nome_aba, linha_str = id_ordem.split('|')
-        linha_alvo = int(linha_str)
-        
+
         gc = conectar_google_sheets()
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
-            
-        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
-        aba = planilha.worksheet(nome_aba)
-        
-        # Como agora listamos linha a linha, removemos especificamente a linha exata apontada pelo ID
-        linhas = aba.get_all_values()
+
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS, gc=gc)
+        aba = _obter_aba_ordens(planilha, criar=False)
+        if not aba:
+            return jsonify({'sucesso': False, 'mensagem': f'Aba "{NOME_ABA_ORDENS}" não encontrada.'}), 404
+
+        linhas = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
         if not linhas or len(linhas) < 2:
             return jsonify({'sucesso': False, 'mensagem': 'Aba vazia.'})
-            
-        if linha_alvo <= len(linhas):
-            # Deleta a linha exata correspondente na planilha
-            aba.delete_rows(linha_alvo)
-            return jsonify({'sucesso': True, 'mensagem': 'Ordem excluída com sucesso!'})
-        else:
+
+        if '|' in id_ordem:
+            _, linha_str = id_ordem.split('|', 1)
+            linha_alvo = int(linha_str)
+            if 2 <= linha_alvo <= len(linhas):
+                _executar_sheets_com_retry(lambda: aba.delete_rows(linha_alvo), tentativas=3)
+                return jsonify({'sucesso': True, 'mensagem': 'Ordem excluída com sucesso!'})
             return jsonify({'sucesso': False, 'mensagem': 'Linha não encontrada na aba.'}), 404
-            
+
+        cabecalhos = [_norm_col(c) for c in linhas[0]]
+        if "ID" not in cabecalhos:
+            return jsonify({'sucesso': False, 'mensagem': 'Coluna ID não encontrada na planilha.'}), 400
+
+        col_id_idx = cabecalhos.index("ID")
+        for idx, row in enumerate(linhas[1:], start=2):
+            val_id = str(row[col_id_idx]).strip() if len(row) > col_id_idx else ""
+            if val_id == id_ordem:
+                _executar_sheets_com_retry(lambda: aba.delete_rows(idx), tentativas=3)
+                return jsonify({'sucesso': True, 'mensagem': 'Ordem excluída com sucesso!'})
+
+        return jsonify({'sucesso': False, 'mensagem': 'Ordem não encontrada pelo ID na aba.'}), 404
+
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
 
@@ -1277,63 +1310,24 @@ def excluir_ordem_criada():
 @app.route('/exportar_excel_ordens', methods=['GET'])
 def exportar_excel_ordens():
     try:
-        data_filtro = request.args.get('data', '').strip()
+        data_filtro = _normalizar_data_iso(request.args.get('data', '').strip())
         status_filtro = request.args.get('status', 'todos').strip().lower()
-        
+
         gc = conectar_google_sheets()
         if not gc:
             return "Erro de conexão com o Google Sheets", 500
-            
-        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
-        todas_abas = planilha.worksheets()
-        
-        dados_excel = []
-        
-        for aba in todas_abas:
-            nome_aba = aba.title.strip()
-            if data_filtro and nome_aba != data_filtro:
-                continue
-            try:
-                datetime.strptime(nome_aba, '%Y-%m-%d')
-            except ValueError:
-                continue
-                
-            registos = aba.get_all_records()
-            for r in registos:
-                codigo_principal = str(r.get('CodigoPrincipal') or r.get('Código Principal') or '').strip()
-                quantidade_ordem = r.get('QuantidadeOrdem') or r.get('Quantidade Ordem') or 0
-                status_feito = str(r.get('Status') or r.get('Feito') or '').strip().lower() in ['true', 'sim', '1', 'yes', 'feito']
-                
-                if not codigo_principal:
-                    continue
-                
-                # Aplica o filtro de status antes de adicionar ao Excel
-                if status_filtro == 'pendentes' and status_feito:
-                    continue
-                if status_filtro == 'feitos' and not status_feito:
-                    continue
-                
-                dados_excel.append({
-                    "Data": nome_aba,
-                    "Código Principal": codigo_principal,
-                    "Quantidade Ordem": quantidade_ordem,
-                    "Status": "Feito" if status_feito else "Pendente"
-                })
-                
-        if not dados_excel:
+
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS, gc=gc)
+        aba = _obter_aba_ordens(planilha, criar=False)
+        if not aba:
             return "Nenhuma ordem encontrada com os filtros selecionados para exportar.", 404
-            
-        df = pd.DataFrame(dados_excel)
-        csv_data = df.to_csv(index=False, sep=';', encoding='utf-8-sig')
-        
-        nome_arquivo = f"ordens_{data_filtro}_{status_filtro}.csv" if data_filtro else f"ordens_criadas_{status_filtro}.csv"
-        return Response(
-            csv_data,
-            mimetype="text/csv",
-            headers={"Content-disposition": f"attachment; filename={nome_arquivo}"}
-        )
-    except Exception as e:
-        return f"Erro ao exportar: {str(e)}", 500
+
+        linhas = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
+        if not linhas or len(linhas) < 2:
+            return "Nenhuma ordem encontrada com os filtros selecionados para exportar.", 404
+
+        cabecalhos = [_norm_col(c) for c in linhas[0]]
+        idx_data = cabecalhos.index("DATA") if "
 
 
 # ==========================================
@@ -1947,57 +1941,83 @@ def mover_para_lixeira():
     try:
         dados = request.get_json(force=True, silent=True) or {}
         id_ordem = str(dados.get('id', '')).strip()
-        
+
+        if not id_ordem:
+            return jsonify({'sucesso': False, 'mensagem': 'ID da ordem não informado.'}), 400
+
         gc = conectar_google_sheets()
-        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
-        
-        for aba in planilha.worksheets():
-            if aba.title.upper() in ["LIXEIRA", "DADOS"]:
-                continue
-            linhas = aba.get_all_values()
-            if not linhas or len(linhas) < 2:
-                continue
-            cabecalhos = [str(c).strip().upper() for c in linhas[0]]
-            if "ID" not in cabecalhos:
-                continue
-            
-            col_id_idx = cabecalhos.index("ID") + 1
-            for idx, row in enumerate(linhas[1:], start=2):
-                val_id = str(row[col_id_idx - 1]).strip() if len(row) >= col_id_idx else ""
-                if val_id == id_ordem:
-                    dados_linha = row
-                    try:
-                        aba_lixeira = planilha.worksheet("LIXEIRA")
-                    except:
-                        aba_lixeira = planilha.add_worksheet(title="LIXEIRA", rows="1000", cols="5")
-                        aba_lixeira.append_row(["ID", "Data", "Código Principal", "Quantidade Ordem", "Status"])
-                        
-                    aba_lixeira.append_row(dados_linha)
-                    aba.delete_rows(idx)
-                    return jsonify({'sucesso': True, 'mensagem': 'Ordem movida para a lixeira com sucesso!'})
-                    
+        if not gc:
+            return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
+
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS, gc=gc)
+        aba = _obter_aba_ordens(planilha, criar=False)
+        if not aba:
+            return jsonify({'sucesso': False, 'mensagem': f'Aba "{NOME_ABA_ORDENS}" não encontrada.'}), 404
+
+        linhas = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
+        if not linhas or len(linhas) < 2:
+            return jsonify({'sucesso': False, 'mensagem': 'ID da ordem não encontrado para mover.'}), 404
+
+        cabecalhos = [_norm_col(c) for c in linhas[0]]
+        if "ID" not in cabecalhos:
+            return jsonify({'sucesso': False, 'mensagem': 'Coluna ID não encontrada na planilha.'}), 400
+
+        col_id_idx = cabecalhos.index("ID") + 1
+        for idx, row in enumerate(linhas[1:], start=2):
+            val_id = str(row[col_id_idx - 1]).strip() if len(row) >= col_id_idx else ""
+            if val_id == id_ordem:
+                dados_linha = row
+                try:
+                    aba_lixeira = _executar_sheets_com_retry(
+                        lambda: planilha.worksheet("LIXEIRA"),
+                        tentativas=2,
+                    )
+                except gspread.exceptions.WorksheetNotFound:
+                    aba_lixeira = _executar_sheets_com_retry(
+                        lambda: planilha.add_worksheet(title="LIXEIRA", rows="1000", cols="5"),
+                        tentativas=2,
+                    )
+                    _executar_sheets_com_retry(
+                        lambda: aba_lixeira.append_row(["ID", "Data", "Código Principal", "Quantidade Ordem", "Status"]),
+                        tentativas=2,
+                    )
+
+                _executar_sheets_com_retry(
+                    lambda: aba_lixeira.append_row(dados_linha, value_input_option="USER_ENTERED"),
+                    tentativas=3,
+                )
+                _executar_sheets_com_retry(
+                    lambda: aba.delete_rows(idx),
+                    tentativas=3,
+                )
+                return jsonify({'sucesso': True, 'mensagem': 'Ordem movida para a lixeira com sucesso!'})
+
         return jsonify({'sucesso': False, 'mensagem': 'ID da ordem não encontrado para mover.'}), 404
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
-
-
-
-
 
 
 @app.route('/excluir_definitivo', methods=['POST'])
 def excluir_definitivo():
     try:
         dados = request.get_json(force=True, silent=True) or {}
-        id_ordem = dados.get('id', '')
-        _, linha_str = id_ordem.split('|')
+        id_ordem = str(dados.get('id', '')).strip()
+        if '|' not in id_ordem:
+            return jsonify({'sucesso': False, 'mensagem': 'ID inválido para exclusão definitiva.'}), 400
+        _, linha_str = id_ordem.split('|', 1)
         linha_alvo = int(linha_str)
-        
+
         gc = conectar_google_sheets()
-        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
-        aba_lixeira = planilha.worksheet("LIXEIRA")
-        
-        aba_lixeira.delete_rows(linha_alvo)
+        if not gc:
+            return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
+
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS, gc=gc)
+        aba_lixeira = _executar_sheets_com_retry(
+            lambda: planilha.worksheet("LIXEIRA"),
+            tentativas=2,
+        )
+
+        _executar_sheets_com_retry(lambda: aba_lixeira.delete_rows(linha_alvo), tentativas=3)
         return jsonify({'sucesso': True, 'mensagem': 'Ordem excluída permanentemente da lixeira!'})
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
@@ -2464,47 +2484,56 @@ def consultar_baguetes_periodo():
 def atualizar_status_lote():
     try:
         dados = request.get_json(force=True, silent=True) or {}
-        ids = dados.get('ids', [])
+        ids = [str(i).strip() for i in dados.get('ids', []) if str(i).strip()]
         feito_val = dados.get('feito', False)
-        
+
         if not ids:
             return jsonify({'sucesso': False, 'mensagem': 'Nenhum ID fornecido.'}), 400
-            
+
         gc = conectar_google_sheets()
-        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
-        
+        if not gc:
+            return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
+
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS, gc=gc)
+        aba = _obter_aba_ordens(planilha, criar=False)
+        if not aba:
+            return jsonify({'sucesso': False, 'mensagem': f'Aba "{NOME_ABA_ORDENS}" não encontrada.'}), 404
+
+        linhas = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
+        if not linhas or len(linhas) < 2:
+            return jsonify({'sucesso': False, 'mensagem': 'A planilha está vazia.'}), 400
+
+        cabecalhos = [_norm_col(c) for c in linhas[0]]
+        if "ID" not in cabecalhos:
+            return jsonify({'sucesso': False, 'mensagem': 'Coluna ID não encontrada na planilha.'}), 400
+
+        col_id_idx = cabecalhos.index("ID") + 1
+        col_status_idx = next((i + 1 for i, c in enumerate(cabecalhos) if c in ("STATUS", "FEITO")), None)
+        if not col_status_idx:
+            col_status_idx = len(cabecalhos) + 1
+            _executar_sheets_com_retry(lambda: aba.update_cell(1, col_status_idx, "Status"), tentativas=2)
+
         ids_restantes = set(ids)
-        
-        for aba in planilha.worksheets():
-            if not ids_restantes:
-                break
-            if aba.title.upper() in ["LIXEIRA", "DADOS"]:
-                continue
-                
-            linhas = aba.get_all_values()
-            if not linhas or len(linhas) < 2:
-                continue
-                
-            cabecalhos = [str(c).strip().upper() for c in linhas[0]]
-            if "ID" not in cabecalhos:
-                continue
-                
-            col_id_idx = cabecalhos.index("ID") + 1
-            col_status_idx = None
-            for h in ["STATUS", "FEITO"]:
-                if h in cabecalhos:
-                    col_status_idx = cabecalhos.index(h) + 1
+        novo_status = "Sim" if feito_val else "Não"
+        updates = []
+
+        for idx, row in enumerate(linhas[1:], start=2):
+            val_id = str(row[col_id_idx - 1]).strip() if len(row) >= col_id_idx else ""
+            if val_id in ids_restantes:
+                updates.append({
+                    'range': gspread.utils.rowcol_to_a1(idx, col_status_idx),
+                    'values': [[novo_status]],
+                })
+                ids_restantes.remove(val_id)
+                if not ids_restantes:
                     break
-            if not col_status_idx:
-                col_status_idx = len(cabecalhos) + 1
-                aba.update_cell(1, col_status_idx, "Status")
-                
-            for idx, row in enumerate(linhas[1:], start=2):
-                val_id = str(row[col_id_idx - 1]).strip() if len(row) >= col_id_idx else ""
-                if val_id in ids_restantes:
-                    aba.update_cell(idx, col_status_idx, "Sim" if feito_val else "Não")
-                    ids_restantes.remove(val_id)
-                    
+
+        if updates:
+            _executar_sheets_com_retry(
+                lambda: aba.batch_update(updates, value_input_option='USER_ENTERED'),
+                tentativas=3,
+            )
+
         return jsonify({'sucesso': True, 'mensagem': 'Lote atualizado com sucesso!'})
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
@@ -3802,7 +3831,7 @@ def editar_ordem_criada():
     try:
         dados = request.get_json(force=True, silent=True) or {}
         id_ordem = str(dados.get('id', '')).strip()
-        data_ordem = str(dados.get('data', '')).strip()
+        data_ordem = _normalizar_data_iso(dados.get('data', ''))
         nova_qtd = dados.get('quantidade')
 
         if not id_ordem or nova_qtd is None:
@@ -3819,44 +3848,41 @@ def editar_ordem_criada():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS)
+        planilha = abrir_planilha_cache(PLANILHA_CRIAR_ORDENS, gc=gc)
+        aba = _obter_aba_ordens(planilha, criar=False)
+        if not aba:
+            return jsonify({'sucesso': False, 'mensagem': f'Aba "{NOME_ABA_ORDENS}" não encontrada.'}), 404
 
-        abas_para_buscar = []
-        if data_ordem:
-            try:
-                abas_para_buscar.append(planilha.worksheet(data_ordem))
-            except Exception:
-                pass
+        linhas = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
+        if not linhas or len(linhas) < 2:
+            return jsonify({'sucesso': False, 'mensagem': 'Ordem não encontrada pelo ID na planilha.'}), 404
 
-        if not abas_para_buscar:
-            for aba in planilha.worksheets():
-                if aba.title.upper() not in ["LIXEIRA", "DADOS"]:
-                    abas_para_buscar.append(aba)
+        cabecalhos = [_norm_col(c) for c in linhas[0]]
+        if "ID" not in cabecalhos:
+            return jsonify({'sucesso': False, 'mensagem': 'Coluna ID não encontrada na aba.'}), 400
 
-        for aba in abas_para_buscar:
-            linhas = aba.get_all_values()
-            if not linhas or len(linhas) < 2:
+        col_id_idx = cabecalhos.index("ID") + 1
+        col_data_idx = cabecalhos.index("DATA") + 1 if "DATA" in cabecalhos else None
+        col_qtd_idx = next((i + 1 for i, c in enumerate(cabecalhos) if c in ("QUANTIDADE ORDEM", "QUANTIDADE")), None)
+
+        if not col_qtd_idx:
+            return jsonify({'sucesso': False, 'mensagem': 'Coluna Quantidade Ordem não encontrada na aba.'}), 400
+
+        for idx, row in enumerate(linhas[1:], start=2):
+            val_id = str(row[col_id_idx - 1]).strip() if len(row) >= col_id_idx else ""
+            if val_id != id_ordem:
                 continue
 
-            cabecalhos = [str(c).strip().upper() for c in linhas[0]]
-            if "ID" not in cabecalhos:
-                continue
+            if col_data_idx is not None and data_ordem:
+                val_data = _normalizar_data_iso(row[col_data_idx - 1]) if len(row) >= col_data_idx else ""
+                if val_data and val_data != data_ordem:
+                    continue
 
-            col_id_idx = cabecalhos.index("ID") + 1
-            col_qtd_idx = None
-            for h in ["QUANTIDADE ORDEM", "QUANTIDADE"]:
-                if h in cabecalhos:
-                    col_qtd_idx = cabecalhos.index(h) + 1
-                    break
-
-            if not col_qtd_idx:
-                return jsonify({'sucesso': False, 'mensagem': 'Coluna Quantidade Ordem não encontrada na aba.'}), 400
-
-            for idx, row in enumerate(linhas[1:], start=2):
-                val_id = str(row[col_id_idx - 1]).strip() if len(row) >= col_id_idx else ""
-                if val_id == id_ordem:
-                    aba.update_cell(idx, col_qtd_idx, nova_qtd_num)
-                    return jsonify({'sucesso': True, 'mensagem': 'Quantidade da ordem atualizada na planilha!'})
+            _executar_sheets_com_retry(
+                lambda: aba.update_cell(idx, col_qtd_idx, nova_qtd_num),
+                tentativas=3,
+            )
+            return jsonify({'sucesso': True, 'mensagem': 'Quantidade da ordem atualizada na planilha!'})
 
         return jsonify({'sucesso': False, 'mensagem': 'Ordem não encontrada pelo ID na planilha.'}), 404
 
