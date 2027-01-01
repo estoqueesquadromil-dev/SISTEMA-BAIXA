@@ -6,7 +6,8 @@ from datetime import datetime, timedelta
 import uuid
 import time
 import unicodedata
-
+import threading
+import random
 
 
 
@@ -217,33 +218,62 @@ def consultar_movimentacoes_por_periodo(spreadsheet, data_inicio_str, data_fim_s
 
 
 
-def conectar_google_sheets():
-    agora = time.time()
-    if _GC_CACHE["client"] is not None and (agora - _GC_CACHE["ts"]) < _TTL_GC_CACHE:
-        return _GC_CACHE["client"]
+_SHEETS_LOCK = threading.RLock()
+
+
+def _executar_sheets_com_retry(func, tentativas=4):
+    with _SHEETS_LOCK:
+        for i in range(tentativas):
+            try:
+                return func()
+            except gspread.exceptions.APIError as e:
+                if '429' in str(e) and i < tentativas - 1:
+                    time.sleep((2 ** i) + random.uniform(0.3, 0.9))
+                    continue
+                raise
+
+
+def _executar_sheets_seguro(func, tentativas=2, fallback=None):
     try:
-        gc = gspread.service_account(filename='credenciais.json')
-        _GC_CACHE["client"] = gc
-        _GC_CACHE["ts"] = agora
-        return gc
+        return _executar_sheets_com_retry(func, tentativas=tentativas), None
+    except gspread.exceptions.APIError as e:
+        if '429' in str(e):
+            return fallback, 'Limite de requisições do Google Sheets atingido (429).'
+        return fallback, str(e)
     except Exception as e:
-        print(f"[ERRO] Falha ao autenticar com o Google Sheets: {e}")
-        return None
+        return fallback, str(e)
+
+
+def conectar_google_sheets():
+    with _SHEETS_LOCK:
+        agora = time.time()
+        if _GC_CACHE["client"] is not None and (agora - _GC_CACHE["ts"]) < _TTL_GC_CACHE:
+            return _GC_CACHE["client"]
+        try:
+            gc = gspread.service_account(filename='credenciais.json')
+            _GC_CACHE["client"] = gc
+            _GC_CACHE["ts"] = agora
+            return gc
+        except Exception as e:
+            print(f"[ERRO] Falha ao autenticar com o Google Sheets: {e}")
+            return None
 
 
 def abrir_planilha_cache(nome_planilha, gc=None):
-    agora = time.time()
-    entrada = _PLANILHA_CACHE.get(nome_planilha)
-    if entrada and (agora - entrada["ts"]) < _TTL_PLANILHA_CACHE:
-        return entrada["planilha"]
+    with _SHEETS_LOCK:
+        agora = time.time()
+        entrada = _PLANILHA_CACHE.get(nome_planilha)
+        if entrada and (agora - entrada["ts"]) < _TTL_PLANILHA_CACHE:
+            return entrada["planilha"]
 
-    cliente = gc or conectar_google_sheets()
-    if not cliente:
-        return None
+        cliente = gc or conectar_google_sheets()
+        if not cliente:
+            return None
 
-    planilha = _executar_sheets_com_retry(lambda: cliente.open(nome_planilha), tentativas=2)
-    _PLANILHA_CACHE[nome_planilha] = {"planilha": planilha, "ts": agora}
-    return planilha
+        planilha = _executar_sheets_com_retry(lambda: cliente.open(nome_planilha), tentativas=2)
+        _PLANILHA_CACHE[nome_planilha] = {"planilha": planilha, "ts": agora}
+        return planilha
+
 
 def carregar_base_produtos():
     global produtos_cache, codigos_validos_set
@@ -251,12 +281,12 @@ def carregar_base_produtos():
         gc = conectar_google_sheets()
         if not gc:
             return
-        
-        planilha = abrir_planilha_cache(NOME_PLANILHA_PRODUTOS)
+
+        planilha = abrir_planilha_cache(NOME_PLANILHA_PRODUTOS, gc=gc)
         sheet = planilha.sheet1
-        dados = sheet.get_all_records()
+        dados = _executar_sheets_com_retry(lambda: sheet.get_all_records(), tentativas=2)
         df = pd.DataFrame(dados)
-        
+
         produtos_cache = []
         codigos_validos_set = set()
         for _, row in df.iterrows():
@@ -265,12 +295,14 @@ def carregar_base_produtos():
             if codigo and codigo != 'nan':
                 produtos_cache.append({'codigo': codigo, 'descricao': descricao})
                 codigos_validos_set.add(codigo)
-                
+
         print(f"[INFO] {len(produtos_cache)} produtos carregados com sucesso!")
     except Exception as e:
         print(f"[ERRO] Falha ao carregar produtos: {e}")
 
+
 carregar_base_produtos()
+
 
 @app.route('/')
 def index():
@@ -721,132 +753,94 @@ def editar_movimentacao():
 def consultar_inventario_periodo():
     inicio_str = request.args.get('inicio')
     fim_str = request.args.get('fim')
-    
+
     if not inicio_str or not fim_str:
         return jsonify({'sucesso': False, 'mensagem': 'Datas de início e fim são obrigatórias.'}), 400
-    
+
     try:
-        data_inicio = datetime.strptime(inicio_str, '%Y-%m-%d')
-        data_fim = datetime.strptime(fim_str, '%Y-%m-%d')
-        
         gc = conectar_google_sheets()
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'})
 
-        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO, gc=gc)
+        cab, resultados = consultar_movimentacoes_por_periodo(
+            planilha_mov, inicio_str, fim_str, forcar=False
+        )
+
+        if not cab or not resultados:
+            return jsonify({'sucesso': True, 'itens': []})
+
+        idx_id = cab.index("ID") if "ID" in cab else -1
+        idx_cod = cab.index("CODIGO") if "CODIGO" in cab else 2
+        idx_qtd = cab.index("QUANTIDADE") if "QUANTIDADE" in cab else 3
+        idx_tipo = cab.index("TIPO") if "TIPO" in cab else 4
+        idx_status = cab.index("STATUS") if "STATUS" in cab else 5
+        idx_inv = (
+            cab.index("INVENTARIO FEITO") if "INVENTARIO FEITO" in cab
+            else (cab.index("INVENTARIO") if "INVENTARIO" in cab else 6)
+        )
+        idx_ive = cab.index("IVE") if "IVE" in cab else 7
+        idx_status_erp = cab.index("STATUS_ERP") if "STATUS_ERP" in cab else -1
+        idx_saldo_erp = cab.index("SALDO ERP") if "SALDO ERP" in cab else 8
+
         todos_itens = []
-        todas_abas = planilha_mov.worksheets()
-        
-        for aba in todas_abas:
-            nome_aba = aba.title.strip()
-            try:
-                data_aba = datetime.strptime(nome_aba, '%Y-%m-%d')
-                
-                if data_inicio <= data_aba <= data_fim:
-                    linhas = aba.get_all_values()
-                    if not linhas or len(linhas) < 2:
-                        continue
-                    
-                    cabecalhos = [str(c).strip().upper() for c in linhas[0]]
-                    
-                    for index in range(1, len(linhas)):
-                        row = linhas[index]
-                        if not any(row):
-                            continue
-                        
-                        linha_planilha = index + 1
-                        
-                        # Tipo
-                        tipo_val = 'Baixa Diaria'
-                        if "TIPO" in cabecalhos and len(row) > cabecalhos.index("TIPO"):
-                            tipo_val = row[cabecalhos.index("TIPO")].strip()
-                        elif len(row) > 4:
-                            tipo_val = row[4].strip()
+        for linha_planilha, data_iso, row in resultados:
+            # Tipo
+            tipo_val = str(row[idx_tipo]).strip() if len(row) > idx_tipo else ''
+            if not tipo_val:
+                tipo_val = 'Baixa Diaria'
 
-                        # REGRA 1: Não permite que "Aproveitamento de Sucata" apareça no inventário
-                        if tipo_val.upper() == 'APROVEITAMENTO DE SUCATA':
-                            continue
-
-                        # ID
-                        row_id = ''
-                        if "ID" in cabecalhos and len(row) > cabecalhos.index("ID"):
-                            row_id = row[cabecalhos.index("ID")].strip()
-                        if not row_id:
-                            row_id = f"{nome_aba}_l{linha_planilha}"
-
-                        # Código
-                        codigo_val = ''
-                        if "CÓDIGO" in cabecalhos and len(row) > cabecalhos.index("CÓDIGO"):
-                            codigo_val = row[cabecalhos.index("CÓDIGO")].strip()
-                        elif "CODIGO" in cabecalhos and len(row) > cabecalhos.index("CODIGO"):
-                            codigo_val = row[cabecalhos.index("CODIGO")].strip()
-                        elif len(row) > 2:
-                            codigo_val = row[2].strip()
-
-                        # Quantidade
-                        qtd_val = 1
-                        if "QUANTIDADE" in cabecalhos and len(row) > cabecalhos.index("QUANTIDADE"):
-                            qtd_val = row[cabecalhos.index("QUANTIDADE")].strip()
-                        elif len(row) > 3:
-                            qtd_val = row[3].strip()
-
-                        # Status
-                        status_val = 'Não'
-                        if "STATUS" in cabecalhos and len(row) > cabecalhos.index("STATUS"):
-                            status_val = row[cabecalhos.index("STATUS")].strip() or 'Não'
-                        elif len(row) > 5:
-                            status_val = row[5].strip() or 'Não'
-                        
-                        # Inventário Feito (REGRA 2: se estiver vazio, padrão é 'Não')
-                        inv_val = ''
-                        for h_nome in ['INVENTARIO FEITO', 'INVENTARIO']:
-                            if h_nome in cabecalhos and len(row) > cabecalhos.index(h_nome):
-                                inv_val = row[cabecalhos.index(h_nome)].strip()
-                                break
-                        if not inv_val and len(row) > 6:
-                            inv_val = row[6].strip()
-                        if not inv_val:
-                            inv_val = 'Não'
-
-                        # IVE (REGRA 2: se estiver vazio, padrão é 'Não')
-                        ive_val = ''
-                        if "IVE" in cabecalhos and len(row) > cabecalhos.index("IVE"):
-                            ive_val = row[cabecalhos.index("IVE")].strip()
-                        if not ive_val:
-                            ive_val = 'Não'
-
-                        # Status ERP
-                        erp_val = ''
-                        if "STATUS_ERP" in cabecalhos and len(row) > cabecalhos.index("STATUS_ERP"):
-                            erp_val = row[cabecalhos.index("STATUS_ERP")].strip()
-
-                        # Saldo ERP (Coluna I / Coluna 9)
-                        saldo_erp_val = ''
-                        if len(row) >= 9:
-                            saldo_erp_val = str(row[8]).strip()
-
-                        item_formatado = {
-                            "ID": row_id,
-                            "Linha": linha_planilha,
-                            "Aba": nome_aba,
-                            "Data": nome_aba,
-                            "Codigo": codigo_val,
-                            "Quantidade": qtd_val,
-                            "Tipo": tipo_val,
-                            "Status": status_val,
-                            "InventarioFeito": inv_val,
-                            "IVE": ive_val,
-                            "Status_ERP": erp_val,
-                            "Saldo_ERP": saldo_erp_val
-                        }
-                        todos_itens.append(item_formatado)
-            except ValueError:
+            # REGRA 1: Não permite que "Aproveitamento de Sucata" apareça no inventário
+            if tipo_val.upper() == 'APROVEITAMENTO DE SUCATA':
                 continue
-            except Exception:
-                pass
-                
+
+            # ID
+            row_id = str(row[idx_id]).strip() if idx_id >= 0 and len(row) > idx_id else ''
+            if not row_id:
+                row_id = f"{data_iso}_l{linha_planilha}"
+
+            # Código e Quantidade
+            codigo_val = str(row[idx_cod]).strip() if len(row) > idx_cod else ''
+            qtd_val = str(row[idx_qtd]).strip() if len(row) > idx_qtd else '1'
+            if not qtd_val:
+                qtd_val = '1'
+
+            # Status
+            status_val = str(row[idx_status]).strip() if len(row) > idx_status else ''
+            if not status_val:
+                status_val = 'Não'
+
+            # Inventário Feito (REGRA 2: se estiver vazio, padrão é 'Não')
+            inv_val = str(row[idx_inv]).strip() if len(row) > idx_inv else ''
+            if not inv_val:
+                inv_val = 'Não'
+
+            # IVE (REGRA 2: se estiver vazio, padrão é 'Não')
+            ive_val = str(row[idx_ive]).strip() if len(row) > idx_ive else ''
+            if not ive_val:
+                ive_val = 'Não'
+
+            # Status ERP e Saldo ERP
+            erp_val = str(row[idx_status_erp]).strip() if idx_status_erp >= 0 and len(row) > idx_status_erp else ''
+            saldo_erp_val = str(row[idx_saldo_erp]).strip() if len(row) > idx_saldo_erp else ''
+
+            todos_itens.append({
+                "ID": row_id,
+                "Linha": linha_planilha,
+                "Aba": NOME_ABA_MOVIMENTACAO,
+                "Data": data_iso,
+                "Codigo": codigo_val,
+                "Quantidade": qtd_val,
+                "Tipo": tipo_val,
+                "Status": status_val,
+                "InventarioFeito": inv_val,
+                "IVE": ive_val,
+                "Status_ERP": erp_val,
+                "Saldo_ERP": saldo_erp_val
+            })
+
         return jsonify({'sucesso': True, 'itens': todos_itens})
-    
+
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
 
@@ -2992,117 +2986,176 @@ def preencher_valores_anteriores_acessorios():
 
 
 
+def _obter_aba_acessorios(planilha, criar=False):
+    try:
+        return _executar_sheets_com_retry(
+            lambda: planilha.worksheet(NOME_ABA_MOVIMENTACAO),
+            tentativas=2,
+        )
+    except gspread.exceptions.WorksheetNotFound:
+        if not criar:
+            return None
+        aba = _executar_sheets_com_retry(
+            lambda: planilha.add_worksheet(
+                title=NOME_ABA_MOVIMENTACAO,
+                rows="5000",
+                cols="8",
+            ),
+            tentativas=2,
+        )
+        _executar_sheets_com_retry(
+            lambda: aba.append_row(
+                ["ID", "Data", "Código", "Quantidade", "Tipo", "Status"],
+                value_input_option="USER_ENTERED",
+            ),
+            tentativas=2,
+        )
+        return aba
+
+
 @app.route('/consultar_acessorios', methods=['GET'])
 def consultar_acessorios():
     inicio_str = request.args.get('inicio')
     fim_str = request.args.get('fim')
-    
+
     if not inicio_str or not fim_str:
         return jsonify({'sucesso': False, 'mensagem': 'Datas obrigatórias.'}), 400
-    
+
     try:
         data_inicio = datetime.strptime(inicio_str.strip(), '%Y-%m-%d')
         data_fim = datetime.strptime(fim_str.strip(), '%Y-%m-%d')
-        
+
         gc = conectar_google_sheets()
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão.'}), 500
 
-        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS)
-        todas_abas = planilha.worksheets()
+        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS, gc=gc)
+        sheet = _obter_aba_acessorios(planilha, criar=False)
+        if not sheet:
+            return jsonify({'sucesso': True, 'itens': []})
+
+        linhas = _executar_sheets_com_retry(lambda: sheet.get_all_values(), tentativas=2)
+        if not linhas or len(linhas) < 2:
+            return jsonify({'sucesso': True, 'itens': []})
+
+        cab = [_norm_col(c) for c in linhas[0]]
+        idx_id = cab.index("ID") if "ID" in cab else 0
+        idx_data = cab.index("DATA") if "DATA" in cab else 1
+        idx_cod = cab.index("CODIGO") if "CODIGO" in cab else 2
+        idx_qtd = cab.index("QUANTIDADE") if "QUANTIDADE" in cab else 3
+        idx_tipo = cab.index("TIPO") if "TIPO" in cab else 4
+        idx_status = cab.index("STATUS") if "STATUS" in cab else 5
+
         lista_itens = []
-
-        for aba in todas_abas:
-            nome_aba = aba.title.strip()
-            if nome_aba.upper() in ['PRODUTOS', 'MOVIMENTACAO', 'LIXEIRA']:
+        for index in range(1, len(linhas)):
+            row = linhas[index]
+            if not any(row):
                 continue
-            
-            aba_data_str = nome_aba.split(' ')[0]
-            try:
-                data_aba = datetime.strptime(aba_data_str, '%Y-%m-%d')
-                if data_inicio <= data_aba <= data_fim:
-                    linhas = aba.get_all_values()
-                    if not linhas or len(linhas) < 2:
-                        continue
-                    
-                    cabecalhos = [str(c).strip().upper() for c in linhas[0]]
-                    for index in range(1, len(linhas)):
-                        row = linhas[index]
-                        if not any(row):
-                            continue
-                        
-                        row_id = row[cabecalhos.index("ID")] if "ID" in cabecalhos and len(row) > cabecalhos.index("ID") else f"{aba_data_str}_{index}"
-                        codigo_val = row[cabecalhos.index("CÓDIGO")] if "CÓDIGO" in cabecalhos and len(row) > cabecalhos.index("CÓDIGO") else (row[cabecalhos.index("CODIGO")] if "CODIGO" in cabecalhos else row[2])
-                        qtd_val = int(float(str(row[cabecalhos.index("QUANTIDADE")]).replace(',', '.'))) if "QUANTIDADE" in cabecalhos else 1
-                        tipo_val = row[cabecalhos.index("TIPO")] if "TIPO" in cabecalhos else "Baixa Acessórios"
-                        status_val = row[cabecalhos.index("STATUS")] if "STATUS" in cabecalhos else "Não"
 
-                        lista_itens.append({
-                            "id": row_id,
-                            "data": aba_data_str,
-                            "codigo": codigo_val,
-                            "quantidade": qtd_val,
-                            "tipo": tipo_val,
-                            "status": status_val,
-                            "aba": nome_aba,
-                            "linha": index + 1
-                        })
+            row_data_str = _normalizar_data_iso(row[idx_data] if len(row) > idx_data else "")
+            if not row_data_str:
+                continue
+
+            try:
+                data_row = datetime.strptime(row_data_str, '%Y-%m-%d')
             except ValueError:
                 continue
+
+            if not (data_inicio <= data_row <= data_fim):
+                continue
+
+            row_id = str(row[idx_id]).strip() if len(row) > idx_id and str(row[idx_id]).strip() else f"{row_data_str}_{index}"
+            codigo_val = str(row[idx_cod]).strip() if len(row) > idx_cod else ""
+            qtd_val = _parse_qtd(row[idx_qtd] if len(row) > idx_qtd else 1)
+            tipo_val = str(row[idx_tipo]).strip() if len(row) > idx_tipo and str(row[idx_tipo]).strip() else "Baixa Acessórios"
+            status_val = str(row[idx_status]).strip() if len(row) > idx_status and str(row[idx_status]).strip() else "Não"
+
+            lista_itens.append({
+                "id": row_id,
+                "data": row_data_str,
+                "codigo": codigo_val,
+                "quantidade": qtd_val,
+                "tipo": tipo_val,
+                "status": status_val,
+                "aba": NOME_ABA_MOVIMENTACAO,
+                "linha": index + 1
+            })
 
         return jsonify({'sucesso': True, 'itens': lista_itens})
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
 
+
 @app.route('/excluir_acessorio', methods=['POST'])
 def excluir_acessorio():
     try:
         dados = request.get_json(force=True, silent=True) or {}
-        data_mov = dados.get('data')
         id_alvo = str(dados.get('id', '')).strip()
 
+        if not id_alvo:
+            return jsonify({'sucesso': False, 'mensagem': 'ID não informado.'}), 400
+
         gc = conectar_google_sheets()
-        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS)
-        sheet = planilha.worksheet(data_mov)
-        
-        linhas = sheet.get_all_values()
-        cabecalhos = [str(c).strip().upper() for c in linhas[0]]
-        col_id_idx = cabecalhos.index("ID") + 1
+        if not gc:
+            return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão.'}), 500
+
+        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS, gc=gc)
+        sheet = _obter_aba_acessorios(planilha, criar=False)
+        if not sheet:
+            return jsonify({'sucesso': False, 'mensagem': 'Aba de movimentação não encontrada.'}), 404
+
+        linhas = _executar_sheets_com_retry(lambda: sheet.get_all_values(), tentativas=2)
+        if not linhas or len(linhas) < 2:
+            return jsonify({'sucesso': False, 'mensagem': 'Item não encontrado.'}), 404
+
+        cab = [_norm_col(c) for c in linhas[0]]
+        idx_id = cab.index("ID") if "ID" in cab else 0
 
         for idx, row in enumerate(linhas[1:], start=2):
-            if str(row[col_id_idx - 1]).strip() == id_alvo:
-                sheet.delete_rows(idx)
+            if len(row) > idx_id and str(row[idx_id]).strip() == id_alvo:
+                _executar_sheets_com_retry(lambda: sheet.delete_rows(idx), tentativas=2)
                 return jsonify({'sucesso': True, 'mensagem': 'Excluído com sucesso!'})
-                
+
         return jsonify({'sucesso': False, 'mensagem': 'Item não encontrado.'}), 404
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
-
 
 
 @app.route('/editar_acessorio', methods=['POST'])
 def editar_acessorio():
     try:
         dados = request.get_json(force=True, silent=True) or {}
-        data_mov = dados.get('data')
         id_alvo = str(dados.get('id', '')).strip()
         nova_quantidade = dados.get('quantidade')
 
+        if not id_alvo:
+            return jsonify({'sucesso': False, 'mensagem': 'ID não informado.'}), 400
+
         gc = conectar_google_sheets()
-        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS)
-        sheet = planilha.worksheet(data_mov)
-        
-        linhas = sheet.get_all_values()
-        cabecalhos = [str(c).strip().upper() for c in linhas[0]]
-        
-        col_id_idx = cabecalhos.index("ID") + 1
-        col_qtd_idx = cabecalhos.index("QUANTIDADE") + 1
+        if not gc:
+            return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão.'}), 500
+
+        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS, gc=gc)
+        sheet = _obter_aba_acessorios(planilha, criar=False)
+        if not sheet:
+            return jsonify({'sucesso': False, 'mensagem': 'Aba de movimentação não encontrada.'}), 404
+
+        linhas = _executar_sheets_com_retry(lambda: sheet.get_all_values(), tentativas=2)
+        if not linhas or len(linhas) < 2:
+            return jsonify({'sucesso': False, 'mensagem': 'Item não encontrado.'}), 404
+
+        cab = [_norm_col(c) for c in linhas[0]]
+        idx_id = cab.index("ID") if "ID" in cab else 0
+        col_qtd_idx = (cab.index("QUANTIDADE") if "QUANTIDADE" in cab else 3) + 1
 
         for idx, row in enumerate(linhas[1:], start=2):
-            if str(row[col_id_idx - 1]).strip() == id_alvo:
-                sheet.update_cell(idx, col_qtd_idx, nova_quantidade)
+            if len(row) > idx_id and str(row[idx_id]).strip() == id_alvo:
+                _executar_sheets_com_retry(
+                    lambda: sheet.update_cell(idx, col_qtd_idx, nova_quantidade),
+                    tentativas=2,
+                )
                 return jsonify({'sucesso': True, 'mensagem': 'Quantidade atualizada com sucesso!'})
-                
+
         return jsonify({'sucesso': False, 'mensagem': 'Item não encontrado.'}), 404
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
@@ -3688,49 +3741,52 @@ def consultar_saldo_acessorios():
 def verificar_acessorios_existentes():
     try:
         dados = request.get_json(force=True, silent=True) or {}
-        data_mov = request.args.get('data') or dados.get('data')
+        data_mov = _normalizar_data_iso(request.args.get('data') or dados.get('data'))
         itens = dados.get('itens', [])
-        
+
         if not data_mov or not itens:
             return jsonify({'sucesso': True, 'itensDuplicados': []})
-            
+
         gc = conectar_google_sheets()
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
-            
-        try:
-            planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS)
-            aba = planilha.worksheet(data_mov)
-        except Exception:
-            # Se a aba do dia ainda não existe, significa que não há duplicados
+
+        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS, gc=gc)
+        aba = _obter_aba_acessorios(planilha, criar=False)
+        if not aba:
             return jsonify({'sucesso': True, 'itensDuplicados': []})
-            
-        linhas = aba.get_all_values()
+
+        linhas = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
         if not linhas or len(linhas) < 2:
             return jsonify({'sucesso': True, 'itensDuplicados': []})
-            
-        cabecalhos = [str(c).strip().upper() for c in linhas[0]]
-        col_cod_idx = cabecalhos.index("CÓDIGO") + 1 if "CÓDIGO" in cabecalhos else (cabecalhos.index("CODIGO") + 1 if "CODIGO" in cabecalhos else 3)
-        col_tipo_idx = cabecalhos.index("TIPO") + 1 if "TIPO" in cabecalhos else 5
-        
+
+        cab = [_norm_col(c) for c in linhas[0]]
+        idx_data = cab.index("DATA") if "DATA" in cab else 1
+        idx_cod = cab.index("CODIGO") if "CODIGO" in cab else 2
+        idx_tipo = cab.index("TIPO") if "TIPO" in cab else 4
+
         # Coleta todos os itens já existentes na planilha nesta data
         existentes = set()
-        for idx, linha in enumerate(linhas):
-            if idx == 0: continue
-            cod = str(linha[col_cod_idx - 1]).strip().upper() if len(linha) >= col_cod_idx else ""
-            tipo = str(linha[col_tipo_idx - 1]).strip() if len(linha) >= col_tipo_idx else ""
+        for row in linhas[1:]:
+            if not any(row):
+                continue
+            r_data = _normalizar_data_iso(row[idx_data] if len(row) > idx_data else "")
+            if r_data != data_mov:
+                continue
+            cod = str(row[idx_cod]).strip().upper() if len(row) > idx_cod else ""
+            tipo = str(row[idx_tipo]).strip() if len(row) > idx_tipo else ""
             if cod:
                 existentes.add(f"{cod}_{tipo}")
-                
+
         itens_duplicados = []
         for item in itens:
             codigo = str(item.get('CODIGO', item.get('codigo', ''))).strip().upper()
             tipo = str(item.get('TIPO', item.get('tipo', 'Baixa Acessórios'))).strip()
             chave = f"{codigo}_{tipo}"
-            
+
             if chave in existentes:
                 itens_duplicados.append(f"{codigo} ({tipo})")
-                
+
         return jsonify({'sucesso': True, 'itensDuplicados': itens_duplicados})
     except Exception as e:
         return jsonify({'sucesso': False, 'mensagem': str(e)}), 500
@@ -4141,7 +4197,7 @@ def excluir_usuario():
 @app.route("/verificar_baixa_existente", methods=["POST"])
 def verificar_baixa_existente():
     data = request.get_json(silent=True) or {}
-    data_mov = str(data.get("data") or "").strip()
+    data_mov = _normalizar_data_iso(data.get("data") or "")
     codigo = str(data.get("codigo") or "").strip().upper()
     tipo = str(data.get("tipo") or "").strip().lower()
     qtd_nova = _parse_qtd(data.get("quantidade") or 0)
@@ -4160,17 +4216,8 @@ def verificar_baixa_existente():
         return jsonify({"sucesso": False, "mensagem": "Erro de conexão com o Google Sheets."}), 500
 
     try:
-        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
-        sheet_mov = planilha_mov.worksheet(data_mov)
-        linhas = sheet_mov.get_all_values()
-    except gspread.exceptions.WorksheetNotFound:
-        return jsonify({
-            "sucesso": True,
-            "existe": False,
-            "ocorrencias": 0,
-            "saldo_planilha": 0,
-            "saldo_final": qtd_nova
-        })
+        planilha_mov = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO, gc=gc)
+        linhas = ler_movimentacoes_com_cache(planilha_mov, forcar=False)
     except Exception as e:
         return jsonify({"sucesso": False, "mensagem": f"Erro ao consultar planilha: {e}"}), 500
 
@@ -4184,6 +4231,7 @@ def verificar_baixa_existente():
         })
 
     cab = [_norm_col(c) for c in linhas[0]]
+    i_data = cab.index("DATA") if "DATA" in cab else 1
     i_cod = cab.index("CODIGO") if "CODIGO" in cab else 2
     i_qtd = cab.index("QUANTIDADE") if "QUANTIDADE" in cab else 3
     i_tipo = cab.index("TIPO") if "TIPO" in cab else 4
@@ -4195,6 +4243,9 @@ def verificar_baixa_existente():
         if not any(row):
             continue
         row = row + [""] * (len(cab) - len(row))
+        r_data = _normalizar_data_iso(row[i_data])
+        if r_data != data_mov:
+            continue
         r_cod = str(row[i_cod]).strip().upper()
         r_tipo = str(row[i_tipo]).strip().lower()
         if r_cod == codigo and r_tipo == tipo:
