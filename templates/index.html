@@ -271,7 +271,8 @@
                     <option value="Outros">Outros</option>
                 </select>
             </div>
-            <button type="button" class="btn-adicionar" onclick="aoClicarAdicionarBaixa()">Adicionar</button>
+            <button type="button" class="btn-adicionar" onclick="adicionarItemLista()">Adicionar</button>
+
 
         </div>
 
@@ -2118,18 +2119,17 @@ let adicionandoItemLista = false;
 async function adicionarItemLista() {
     if (adicionandoItemLista) return;
 
-    let codigoDigitado = inputCodigo.value.trim().toUpperCase();
-    let qtdRaw = inputQtd.value.trim().replace(',', '.');
-    let quantidade = parseFloat(qtdRaw);
-    let tipoSelecionado = document.getElementById('input-tipo').value;
-    let dataMov = (document.getElementById('data-lote')?.value || '').trim();
+    const dataMov = document.getElementById('data-lote')?.value?.trim() || '';
+    const codigo = inputCodigo.value.trim().toUpperCase();
+    const qtdRaw = inputQtd.value.trim().replace(',', '.');
+    const quantidade = parseFloat(qtdRaw);
+    const tipo = document.getElementById('input-tipo').value;
 
-    if (!codigoDigitado) {
+    if (!codigo) {
         alert('Informe o código do produto.');
         inputCodigo.focus();
         return;
     }
-
     if (isNaN(quantidade) || quantidade <= 0) {
         alert('Informe uma quantidade válida.');
         inputQtd.focus();
@@ -2138,25 +2138,20 @@ async function adicionarItemLista() {
 
     adicionandoItemLista = true;
     try {
-        // 1. Verifica repetição na lista atual da tela
-        let existente = itensSelecionados.find(
-            i => i.CODIGO.toUpperCase() === codigoDigitado && i.TIPO === tipoSelecionado
+        // 1. Verifica na lista atual da tela (mesmo código + tipo)
+        const existente = itensSelecionados.find(
+            i => i.CODIGO.toUpperCase() === codigo && i.TIPO === tipo
         );
-        let qtdNaLista = existente ? Number(existente.QUANTIDADE || 0) : 0;
+        const qtdNaLista = existente ? Number(existente.QUANTIDADE || 0) : 0;
 
-        // 2. Verifica repetição na planilha do dia (MOVIMENTACAO_NOMUS)
-        let infoPlanilha = { existe: false, ocorrencias: 0, saldo_planilha: 0, saldo_final: quantidade };
+        // 2. Verifica na planilha do dia
+        let infoPlanilha = { existe: false, ocorrencias: 0, saldo_planilha: 0 };
         if (dataMov) {
             try {
                 const resp = await fetch('/verificar_baixa_existente', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        data: dataMov,
-                        codigo: codigoDigitado,
-                        tipo: tipoSelecionado,
-                        quantidade: quantidade
-                    })
+                    body: JSON.stringify({ data: dataMov, codigo, tipo, quantidade })
                 });
                 const json = await resp.json();
                 if (json.sucesso) infoPlanilha = json;
@@ -2166,24 +2161,25 @@ async function adicionarItemLista() {
         }
 
         const saldoPlanilha = Number(infoPlanilha.saldo_planilha || 0);
-        const saldoTotalPrevisto = Number((saldoPlanilha + qtdNaLista + quantidade).toFixed(4));
+        const saldoBase = saldoPlanilha + qtdNaLista;
+        const saldoFinal = Number((saldoBase + quantidade).toFixed(4));
 
         if (existente || infoPlanilha.existe) {
-            const partes = [`Produto repetido: ${codigoDigitado} (${tipoSelecionado}).`];
-            if (existente) partes.push(`Na lista atual: ${qtdNaLista}`);
-            if (infoPlanilha.existe) {
-                partes.push(`Na planilha (${dataMov}): ${saldoPlanilha} (${infoPlanilha.ocorrencias} lançamento(s))`);
-            }
-            partes.push(`Nova qtd: ${quantidade} → Total previsto: ${saldoTotalPrevisto}`);
-            partes.push('\nDeseja somar na lista mesmo assim?');
-
-            if (!confirm(partes.join('\n'))) return;
+            const confirmou = await abrirModalConfirmacaoDuplicidade({
+                codigo,
+                dataMov,
+                tipo,
+                quantidade,
+                saldoBase,
+                saldoFinal
+            });
+            if (!confirmou) return;
         }
 
         if (existente) {
             existente.QUANTIDADE = Number((qtdNaLista + quantidade).toFixed(4));
         } else {
-            itensSelecionados.push({ CODIGO: codigoDigitado, QUANTIDADE: quantidade, TIPO: tipoSelecionado });
+            itensSelecionados.push({ CODIGO: codigo, QUANTIDADE: quantidade, TIPO: tipo });
         }
 
         inputCodigo.value = '';
@@ -3296,29 +3292,56 @@ async function excluirPerdaServidor(idPerda) {
     }
 }
     
-async function moverParaLixeira(id, dataOrdem, codigoOrdem) {
+let movendoParaLixeira = false;
+
+async function moverParaLixeira(id, dataOrdem = '', codigoOrdem = '') {
+    if (movendoParaLixeira) return;
+
+    const idLimpo = String(id ?? '').trim();
+    if (!idLimpo) {
+        alert('ID da ordem inválido para mover para a lixeira.');
+        return;
+    }
+
     if (!confirm('Tem a certeza que deseja mover esta ordem para a lixeira?')) return;
 
+    movendoParaLixeira = true;
     try {
-        let resposta = await fetch('/mover_para_lixeira', {
+        const resposta = await fetch('/mover_para_lixeira', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: id, data: dataOrdem, codigo: codigoOrdem })
+            body: JSON.stringify({
+                id: idLimpo,
+                data: String(dataOrdem ?? '').trim(),
+                codigo: String(codigoOrdem ?? '').trim()
+            })
         });
-        let resultado = await resposta.json();
+
+        if (!resposta.ok) {
+            throw new Error(`HTTP ${resposta.status}`);
+        }
+
+        const resultado = await resposta.json();
 
         if (resultado.sucesso) {
-            alert(resultado.mensagem);
-            carregarOrdensCriadas(); // Atualiza a tabela principal
+            alert(resultado.mensagem || 'Ordem movida para a lixeira.');
+            if (typeof carregarOrdensCriadas === 'function') {
+                carregarOrdensCriadas();
+            }
+            const secaoLixeira = document.getElementById('secao-lixeira');
+            if (secaoLixeira && secaoLixeira.style.display !== 'none' && typeof carregarLixeira === 'function') {
+                carregarLixeira();
+            }
         } else {
-            alert('Erro: ' + resultado.mensagem);
+            alert('Erro: ' + (resultado.mensagem || 'Não foi possível mover para a lixeira.'));
         }
     } catch (err) {
         console.error(err);
         alert('Erro de comunicação com o servidor.');
+    } finally {
+        movendoParaLixeira = false;
     }
 }
-
 
     
 // Função para marcar/desmarcar todas as ordens sem sobrecarregar o servidor
@@ -3402,26 +3425,46 @@ async function carregarLixeira() {
     
 
     
+let excluindoDefinitivoLixeira = false;
+
 async function excluirDefinitivo(id) {
+    if (excluindoDefinitivoLixeira) return;
+
+    const idLimpo = String(id ?? '').trim();
+    if (!idLimpo) {
+        alert('ID da ordem inválido para exclusão definitiva.');
+        return;
+    }
+
     if (!confirm('ATENÇÃO: Esta ação é irreversível. Deseja excluir esta ordem permanentemente?')) return;
 
+    excluindoDefinitivoLixeira = true;
     try {
-        let resposta = await fetch('/excluir_definitivo', {
+        const resposta = await fetch('/excluir_definitivo', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: id })
+            body: JSON.stringify({ id: idLimpo })
         });
-        let resultado = await resposta.json();
+
+        if (!resposta.ok) {
+            throw new Error(`HTTP ${resposta.status}`);
+        }
+
+        const resultado = await resposta.json();
 
         if (resultado.sucesso) {
-            alert(resultado.mensagem);
-            carregarLixeira(); // Atualiza a tabela da lixeira
+            alert(resultado.mensagem || 'Ordem excluída permanentemente.');
+            if (typeof carregarLixeira === 'function') {
+                carregarLixeira();
+            }
         } else {
-            alert('Erro: ' + resultado.mensagem);
+            alert('Erro: ' + (resultado.mensagem || 'Não foi possível excluir a ordem.'));
         }
     } catch (err) {
         console.error(err);
         alert('Erro de comunicação com o servidor.');
+    } finally {
+        excluindoDefinitivoLixeira = false;
     }
 }
 
@@ -3669,23 +3712,44 @@ async function carregarDadosBaguetes() {
 
 
 
+let removendoDefinitivoLixeira = false;
+
 async function removerDefinitivoLixeira(idItem) {
+    if (removendoDefinitivoLixeira) return;
+
+    const idLimpo = String(idItem ?? '').trim();
+    if (!idLimpo) {
+        alert('ID do item inválido para exclusão definitiva.');
+        return;
+    }
+
     if (!confirm('Tem certeza que deseja excluir este item definitivamente?')) return;
-    
+
+    removendoDefinitivoLixeira = true;
     try {
-        let resp = await fetch('/remover_definitivo_lixeira', {
+        const resp = await fetch('/remover_definitivo_lixeira', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: idItem })
+            body: JSON.stringify({ id: idLimpo })
         });
-        let data = await resp.json();
+
+        if (!resp.ok) {
+            throw new Error(`HTTP ${resp.status}`);
+        }
+
+        const data = await resp.json();
         if (data.sucesso) {
-            carregarLixeira();
+            if (typeof carregarLixeira === 'function') {
+                carregarLixeira();
+            }
         } else {
-            alert('Erro: ' + data.mensagem);
+            alert('Erro: ' + (data.mensagem || 'Não foi possível excluir o item.'));
         }
     } catch (err) {
+        console.error(err);
         alert('Erro de comunicação com o servidor.');
+    } finally {
+        removendoDefinitivoLixeira = false;
     }
 }
     
@@ -3709,49 +3773,65 @@ function alternarTodosItensInventario(masterCheckbox) {
     });
 }
 
+let aplicandoInventarioFeitoLote = false;
+
 // 2. Aplicar Inventário Feito em Massa (respeitando o ID e a Aba de cada linha selecionada)
 async function aplicarInventarioFeitoEmMassa() {
-    let checkboxesSelecionados = document.querySelectorAll('.check-item-inventario:checked');
+    if (aplicandoInventarioFeitoLote) return;
+
+    const checkboxesSelecionados = document.querySelectorAll('.check-item-inventario:checked');
     if (checkboxesSelecionados.length === 0) {
         alert('Selecione pelo menos um item na tabela para aplicar.');
         return;
     }
 
-    let valorDesejado = document.getElementById('status-lote-inv').value; // 'Sim' ou 'Não'
-    let itensParaAtualizar = [];
+    const valorDesejado = document.getElementById('status-lote-inv')?.value || 'Não';
+    const itensParaAtualizar = [];
 
     checkboxesSelecionados.forEach(cb => {
-        let aba = cb.getAttribute('data-aba');
-        let linha = cb.getAttribute('data-linha');
-        if (aba && linha) {
-            itensParaAtualizar.push({ aba: aba, linha: parseInt(linha), status: valorDesejado });
+        const aba = String(cb.getAttribute('data-aba') || '').trim();
+        const linhaNum = parseInt(cb.getAttribute('data-linha'), 10);
+        if (aba && !Number.isNaN(linhaNum) && linhaNum > 0) {
+            itensParaAtualizar.push({ aba, linha: linhaNum, status: valorDesejado });
         }
     });
 
-    if (itensParaAtualizar.length === 0) return;
+    if (itensParaAtualizar.length === 0) {
+        alert('Nenhum item válido selecionado para atualizar.');
+        return;
+    }
 
     if (!confirm(`Deseja alterar o Inventário Feito para "${valorDesejado}" em ${itensParaAtualizar.length} item(ns) selecionado(s)?`)) {
         return;
     }
 
+    aplicandoInventarioFeitoLote = true;
     try {
-        let res = await fetch('/atualizar_inventario_em_massa', {
+        const res = await fetch('/atualizar_inventario_em_massa', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ itens: itensParaAtualizar, tipo: 'status' })
         });
-        let r = await res.json();
+
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+
+        const r = await res.json();
         if (r.sucesso) {
-            carregarInventario();
+            if (typeof carregarInventario === 'function') {
+                carregarInventario();
+            }
         } else {
             alert(r.mensagem || 'Erro ao atualizar em massa.');
         }
     } catch (e) {
         console.error(e);
         alert('Erro de comunicação com o servidor.');
+    } finally {
+        aplicandoInventarioFeitoLote = false;
     }
 }
-
 
 
     
