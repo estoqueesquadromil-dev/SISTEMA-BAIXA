@@ -2780,16 +2780,23 @@ CABECALHO_ACESSORIOS = ["ID", "Data", "Código", "Quantidade", "Tipo", "Status",
 def salvar_lote_acessorios():
     try:
         dados = request.get_json(force=True, silent=True) or {}
-        data_str = str(dados.get("data", "")).strip()
+        data_str = _normalizar_data_iso(dados.get("data", "")) or str(dados.get("data", "")).strip()
         itens = dados.get("itens") or []
 
         if not data_str or not itens:
             return jsonify({"sucesso": False, "mensagem": "Data ou itens não informados."}), 400
 
         gc = conectar_google_sheets()
-        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS)
+        if not gc:
+            return jsonify({"sucesso": False, "mensagem": "Erro de conexão com o Google Sheets."}), 500
 
-        aba_mov, aba_nova = _obter_aba_acessorios(planilha)
+        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS, gc=gc)
+        if not planilha:
+            return jsonify({"sucesso": False, "mensagem": "Erro ao abrir planilha de acessórios."}), 500
+
+        aba_mov = _obter_aba_acessorios(planilha, criar=True)
+        if not aba_mov:
+            return jsonify({"sucesso": False, "mensagem": "Aba de movimentação de acessórios não encontrada."}), 404
 
         tem_baixa_acessorios = any(
             str(item.get("TIPO", item.get("tipo", ""))).strip() == "Baixa Acessórios"
@@ -2799,28 +2806,29 @@ def salvar_lote_acessorios():
 
         # Mapeia linhas existentes da MESMA data por (DATA, CODIGO, TIPO) -> linha (1-based)
         existentes_map = {}
-        if not aba_nova:
-            linhas_atuais = aba_mov.get_all_values()
-            if linhas_atuais and len(linhas_atuais) >= 2:
-                cab = [str(c).strip().upper() for c in linhas_atuais[0]]
-                idx_data = cab.index("DATA") if "DATA" in cab else 1
-                idx_cod = cab.index("CÓDIGO") if "CÓDIGO" in cab else (cab.index("CODIGO") if "CODIGO" in cab else 2)
-                idx_qtd = cab.index("QUANTIDADE") if "QUANTIDADE" in cab else 3
-                idx_tipo = cab.index("TIPO") if "TIPO" in cab else 4
-                idx_val = cab.index("VALOR UNITÁRIO") if "VALOR UNITÁRIO" in cab else 6
+        linhas_atuais = _executar_sheets_com_retry(lambda: aba_mov.get_all_values(), tentativas=2)
+        if linhas_atuais and len(linhas_atuais) >= 2:
+            cab = [_norm_col(c) for c in linhas_atuais[0]]
+            idx_data = cab.index("DATA") if "DATA" in cab else 1
+            idx_cod = cab.index("CODIGO") if "CODIGO" in cab else 2
+            idx_qtd = cab.index("QUANTIDADE") if "QUANTIDADE" in cab else 3
+            idx_tipo = cab.index("TIPO") if "TIPO" in cab else 4
+            idx_val = cab.index("VALOR UNITARIO") if "VALOR UNITARIO" in cab else 6
 
-                for i, linha in enumerate(linhas_atuais[1:], start=2):
-                    dt_ex = str(linha[idx_data]).strip() if len(linha) > idx_data else ""
-                    cod_ex = str(linha[idx_cod]).strip().upper() if len(linha) > idx_cod else ""
-                    tipo_ex = str(linha[idx_tipo]).strip() if len(linha) > idx_tipo else ""
-                    if dt_ex == data_str and cod_ex:
-                        existentes_map[(dt_ex, cod_ex, tipo_ex)] = {
-                            "row": i,
-                            "qtd": _converter_qtd_acessorio(linha[idx_qtd] if len(linha) > idx_qtd else 0),
-                            "valor": str(linha[idx_val]).strip() if len(linha) > idx_val else "",
-                            "col_qtd": idx_qtd + 1,
-                            "col_val": idx_val + 1,
-                        }
+            for i, linha in enumerate(linhas_atuais[1:], start=2):
+                if not any(linha):
+                    continue
+                dt_ex = _normalizar_data_iso(linha[idx_data]) if len(linha) > idx_data else ""
+                cod_ex = str(linha[idx_cod]).strip().upper() if len(linha) > idx_cod else ""
+                tipo_ex = str(linha[idx_tipo]).strip() if len(linha) > idx_tipo else ""
+                if dt_ex == data_str and cod_ex:
+                    existentes_map[(dt_ex, cod_ex, tipo_ex)] = {
+                        "row": i,
+                        "qtd": _converter_qtd_acessorio(linha[idx_qtd] if len(linha) > idx_qtd else 0),
+                        "valor": str(linha[idx_val]).strip() if len(linha) > idx_val else "",
+                        "col_qtd": idx_qtd + 1,
+                        "col_val": idx_val + 1,
+                    }
 
         codigos_sem_valor = []
         linhas_para_adicionar = []
@@ -2878,10 +2886,16 @@ def salvar_lote_acessorios():
                 }
 
         if updates_celulas:
-            aba_mov.batch_update(updates_celulas, value_input_option="USER_ENTERED")
+            _executar_sheets_com_retry(
+                lambda: aba_mov.batch_update(updates_celulas, value_input_option="USER_ENTERED"),
+                tentativas=3,
+            )
 
         if linhas_para_adicionar:
-            aba_mov.append_rows(linhas_para_adicionar, value_input_option="USER_ENTERED")
+            _executar_sheets_com_retry(
+                lambda: aba_mov.append_rows(linhas_para_adicionar, value_input_option="USER_ENTERED"),
+                tentativas=3,
+            )
 
         alerta_sem_valor = ""
         if codigos_sem_valor:
@@ -3542,10 +3556,13 @@ def atualizar_status_acessorios_lote():
         if not gc:
             return jsonify({'sucesso': False, 'mensagem': 'Erro de conexão com o Google Sheets.'}), 500
 
-        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS)
-        aba, aba_nova = _obter_aba_acessorios(planilha)
-        if aba_nova:
-            return jsonify({'sucesso': False, 'mensagem': 'A planilha está vazia.'}), 400
+        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS, gc=gc)
+        if not planilha:
+            return jsonify({'sucesso': False, 'mensagem': 'Erro ao abrir planilha de acessórios.'}), 500
+
+        aba = _obter_aba_acessorios(planilha, criar=False)
+        if not aba:
+            return jsonify({'sucesso': False, 'mensagem': 'Aba de movimentação não encontrada.'}), 404
 
         linhas_planilha = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
         if not linhas_planilha or len(linhas_planilha) < 2:
