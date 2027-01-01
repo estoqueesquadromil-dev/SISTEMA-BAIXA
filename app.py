@@ -32,40 +32,41 @@ def _parse_qtd(valor):
 
 
 def _ler_aba_movimentacao_cache(data_mov):
-    data_iso = _normalizar_data_iso(data_mov)
-    agora = time.time()
-    chave = data_iso or str(data_mov or '').strip()
-    entrada = _CACHE_BAIXAS_DIA.get(chave)
-    if entrada and (agora - entrada["ts"]) < _TTL_CACHE_BAIXAS:
-        return entrada["linhas"]
+    with _SHEETS_LOCK:
+        data_iso = _normalizar_data_iso(data_mov)
+        agora = time.time()
+        chave = data_iso or str(data_mov or '').strip()
+        entrada = _CACHE_BAIXAS_DIA.get(chave)
+        if entrada and (agora - entrada["ts"]) < _TTL_CACHE_BAIXAS:
+            return entrada["linhas"]
 
-    gc = conectar_google_sheets()
-    if not gc:
-        return None
+        gc = conectar_google_sheets()
+        if not gc:
+            return None
 
-    planilha = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO)
-    linhas = ler_movimentacoes_com_cache(planilha, forcar=False)
-    if not linhas:
-        _CACHE_BAIXAS_DIA[chave] = {"ts": agora, "linhas": []}
-        return []
+        planilha = abrir_planilha_cache(NOME_PLANILHA_MOVIMENTACAO, gc=gc)
+        linhas = ler_movimentacoes_com_cache(planilha, forcar=False)
+        if not linhas:
+            _CACHE_BAIXAS_DIA[chave] = {"ts": agora, "linhas": []}
+            return []
 
-    if not data_iso:
-        _CACHE_BAIXAS_DIA[chave] = {"ts": agora, "linhas": linhas}
-        return linhas
+        if not data_iso:
+            _CACHE_BAIXAS_DIA[chave] = {"ts": agora, "linhas": linhas}
+            return linhas
 
-    cab = linhas[0]
-    cab_norm = [_norm_col(c) for c in cab]
-    idx_data = cab_norm.index("DATA") if "DATA" in cab_norm else 1
-    filtradas = [cab]
-    for row in linhas[1:]:
-        if not any(row):
-            continue
-        dt_row = _normalizar_data_iso(row[idx_data] if len(row) > idx_data else "")
-        if dt_row == data_iso:
-            filtradas.append(row)
+        cab = linhas[0]
+        cab_norm = [_norm_col(c) for c in cab]
+        idx_data = cab_norm.index("DATA") if "DATA" in cab_norm else 1
+        filtradas = [cab]
+        for row in linhas[1:]:
+            if not any(row):
+                continue
+            dt_row = _normalizar_data_iso(row[idx_data] if len(row) > idx_data else "")
+            if dt_row == data_iso:
+                filtradas.append(row)
 
-    _CACHE_BAIXAS_DIA[chave] = {"ts": agora, "linhas": filtradas}
-    return filtradas
+        _CACHE_BAIXAS_DIA[chave] = {"ts": agora, "linhas": filtradas}
+        return filtradas
 
 
 def _resolver_aba_mov_unica(planilha_mov, aba_ou_data=None, criar=False):
@@ -104,10 +105,11 @@ _TTL_CACHE_MOV_ABA = 25  # segundos
 
 
 def invalidar_cache_movimentacoes():
-    _CACHE_MOV_ABA["linhas"] = None
-    _CACHE_MOV_ABA["ts"] = 0.0
-    if isinstance(_CACHE_BAIXAS_DIA, dict):
-        _CACHE_BAIXAS_DIA.clear()
+    with _SHEETS_LOCK:
+        _CACHE_MOV_ABA["linhas"] = None
+        _CACHE_MOV_ABA["ts"] = 0.0
+        if isinstance(_CACHE_BAIXAS_DIA, dict):
+            _CACHE_BAIXAS_DIA.clear()
 
 
 def obter_aba_movimentacoes(spreadsheet, criar=True):
@@ -143,24 +145,25 @@ def obter_aba_movimentacoes(spreadsheet, criar=True):
 
 
 def ler_movimentacoes_com_cache(spreadsheet, forcar=False):
-    agora = time.time()
-    if (
-        not forcar
-        and _CACHE_MOV_ABA["linhas"] is not None
-        and (agora - _CACHE_MOV_ABA["ts"]) < _TTL_CACHE_MOV_ABA
-    ):
-        return _CACHE_MOV_ABA["linhas"]
+    with _SHEETS_LOCK:
+        agora = time.time()
+        if (
+            not forcar
+            and _CACHE_MOV_ABA["linhas"] is not None
+            and (agora - _CACHE_MOV_ABA["ts"]) < _TTL_CACHE_MOV_ABA
+        ):
+            return _CACHE_MOV_ABA["linhas"]
 
-    aba = obter_aba_movimentacoes(spreadsheet, criar=False)
-    if not aba:
-        _CACHE_MOV_ABA["linhas"] = []
+        aba = obter_aba_movimentacoes(spreadsheet, criar=False)
+        if not aba:
+            _CACHE_MOV_ABA["linhas"] = []
+            _CACHE_MOV_ABA["ts"] = agora
+            return []
+
+        linhas = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
+        _CACHE_MOV_ABA["linhas"] = linhas or []
         _CACHE_MOV_ABA["ts"] = agora
-        return []
-
-    linhas = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
-    _CACHE_MOV_ABA["linhas"] = linhas or []
-    _CACHE_MOV_ABA["ts"] = agora
-    return _CACHE_MOV_ABA["linhas"]
+        return _CACHE_MOV_ABA["linhas"]
 
 
 def salvar_lote_movimentacoes(spreadsheet, linhas_prontas, atualizacoes=None):
@@ -1598,8 +1601,6 @@ def excluir_perda():
 
 
 
-import random
-
 # ==========================================
 # MÓDULO DE OUTRAS PERDAS
 # ==========================================
@@ -1621,27 +1622,6 @@ _TTL_OUTRAS_PERDAS = 90  # segundos em cache de leitura
 _ABA_OUTRAS_PERDAS_CACHE = {'worksheet': None, 'ts': 0.0}
 _TTL_ABA_OUTRAS_PERDAS = 600  # 10 min para evitar abrir_planilha_cache() repetido
 
-
-def _executar_sheets_com_retry(func, tentativas=4):
-    for i in range(tentativas):
-        try:
-            return func()
-        except gspread.exceptions.APIError as e:
-            if '429' in str(e) and i < tentativas - 1:
-                time.sleep((2 ** i) + random.uniform(0.3, 0.9))
-                continue
-            raise
-
-
-def _executar_sheets_seguro(func, tentativas=2, fallback=None):
-    try:
-        return _executar_sheets_com_retry(func, tentativas=tentativas), None
-    except gspread.exceptions.APIError as e:
-        if '429' in str(e):
-            return fallback, 'Limite de requisições do Google Sheets atingido (429).'
-        return fallback, str(e)
-    except Exception as e:
-        return fallback, str(e)
 
 
 
@@ -2794,19 +2774,6 @@ NOME_ABA_ACESSORIOS = "movimentacao"
 CABECALHO_ACESSORIOS = ["ID", "Data", "Código", "Quantidade", "Tipo", "Status", "Valor Unitário"]
 
 
-def _obter_aba_acessorios(planilha):
-    try:
-        aba = planilha.worksheet(NOME_ABA_ACESSORIOS)
-        aba_nova = False
-    except Exception:
-        aba = planilha.add_worksheet(title=NOME_ABA_ACESSORIOS, rows=2000, cols=len(CABECALHO_ACESSORIOS))
-        aba_nova = True
-
-    linhas = aba.get_all_values()
-    if not linhas:
-        aba.append_row(CABECALHO_ACESSORIOS, value_input_option="USER_ENTERED")
-        aba_nova = True
-    return aba, aba_nova
 
 
 @app.route("/salvar_lote_acessorios", methods=["POST"])
@@ -2937,49 +2904,64 @@ def salvar_lote_acessorios():
 def preencher_valores_anteriores_acessorios():
     try:
         dados = request.get_json(force=True, silent=True) or {}
-        data_alvo = str(dados.get("data", "")).strip()
+        data_alvo_raw = str(dados.get("data", "")).strip()
+        data_alvo = _normalizar_data_iso(data_alvo_raw)
 
         if not data_alvo:
-            return jsonify({"sucesso": False, "mensagem": "Selecione a data da aba."}), 400
+            return jsonify({"sucesso": False, "mensagem": "Selecione uma data válida da aba."}), 400
 
         gc = conectar_google_sheets()
-        planilha = abrir_planilha_cache("acessorios_movimentacao")
+        if not gc:
+            return jsonify({"sucesso": False, "mensagem": "Erro de conexão com o Google Sheets."}), 500
 
-        try:
-            aba = planilha.worksheet(data_alvo)
-        except Exception:
-            return jsonify({"sucesso": False, "mensagem": f"A aba '{data_alvo}' não foi encontrada na planilha."}), 404
+        planilha = abrir_planilha_cache(NOME_PLANILHA_ACESSORIOS, gc=gc)
+        aba = _obter_aba_acessorios(planilha, criar=False)
+        if not aba:
+            return jsonify({"sucesso": False, "mensagem": f"A aba '{NOME_ABA_ACESSORIOS}' não foi encontrada na planilha."}), 404
 
         mapa_valores = carregar_mapa_valores_acessorios(planilha)
         if not mapa_valores:
             return jsonify({"sucesso": False, "mensagem": "Nenhum valor cadastrado na aba Valor."}), 400
 
-        linhas = aba.get_all_values()
+        linhas = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
         if not linhas or len(linhas) < 2:
-            return jsonify({"sucesso": False, "mensagem": f"A aba '{data_alvo}' está vazia."}), 400
+            return jsonify({"sucesso": False, "mensagem": f"A aba '{NOME_ABA_ACESSORIOS}' está vazia."}), 400
+
+        cab = [_norm_col(c) for c in linhas[0]]
+        idx_data = cab.index("DATA") if "DATA" in cab else 1
+        idx_cod = cab.index("CODIGO") if "CODIGO" in cab else 2
+        idx_tipo = cab.index("TIPO") if "TIPO" in cab else 4
+        col_val_idx = (cab.index("VALOR UNITARIO") if "VALOR UNITARIO" in cab else 6) + 1
 
         updates_aba = []
         for idx, row in enumerate(linhas[1:], start=2):
-            codigo = str(row[2]).strip().upper() if len(row) >= 3 else ""
-            tipo = str(row[4]).strip() if len(row) >= 5 else ""
+            row_data = _normalizar_data_iso(row[idx_data] if len(row) > idx_data else "")
+            if row_data != data_alvo:
+                continue
+
+            codigo = str(row[idx_cod]).strip().upper() if len(row) > idx_cod else ""
+            tipo = str(row[idx_tipo]).strip() if len(row) > idx_tipo else ""
 
             if tipo == "Baixa Acessórios" and codigo in mapa_valores:
                 updates_aba.append({
-                    "range": f"G{idx}",
+                    "range": gspread.utils.rowcol_to_a1(idx, col_val_idx),
                     "values": [[mapa_valores[codigo]]]
                 })
 
         if updates_aba:
-            aba.batch_update(updates_aba, value_input_option="USER_ENTERED")
+            _executar_sheets_com_retry(
+                lambda: aba.batch_update(updates_aba, value_input_option="USER_ENTERED"),
+                tentativas=3,
+            )
             return jsonify({
                 "sucesso": True,
-                "mensagem": f"Sucesso! {len(updates_aba)} item(ns) de 'Baixa Acessórios' atualizado(s) na aba {data_alvo}."
+                "mensagem": f"Sucesso! {len(updates_aba)} item(ns) de 'Baixa Acessórios' atualizado(s) na data {data_alvo}."
             })
-        else:
-            return jsonify({
-                "sucesso": True,
-                "mensagem": f"Nenhum item de 'Baixa Acessórios' com valor cadastrado foi encontrado na aba {data_alvo}."
-            })
+
+        return jsonify({
+            "sucesso": True,
+            "mensagem": f"Nenhum item de 'Baixa Acessórios' com valor cadastrado foi encontrado na data {data_alvo}."
+        })
 
     except Exception as e:
         return jsonify({"sucesso": False, "mensagem": str(e)}), 500
@@ -2988,8 +2970,8 @@ def preencher_valores_anteriores_acessorios():
 
 def _obter_aba_acessorios(planilha, criar=False):
     try:
-        return _executar_sheets_com_retry(
-            lambda: planilha.worksheet(NOME_ABA_MOVIMENTACAO),
+        aba = _executar_sheets_com_retry(
+            lambda: planilha.worksheet(NOME_ABA_ACESSORIOS),
             tentativas=2,
         )
     except gspread.exceptions.WorksheetNotFound:
@@ -2997,20 +2979,25 @@ def _obter_aba_acessorios(planilha, criar=False):
             return None
         aba = _executar_sheets_com_retry(
             lambda: planilha.add_worksheet(
-                title=NOME_ABA_MOVIMENTACAO,
+                title=NOME_ABA_ACESSORIOS,
                 rows="5000",
-                cols="8",
+                cols=str(len(CABECALHO_ACESSORIOS)),
             ),
             tentativas=2,
         )
         _executar_sheets_com_retry(
-            lambda: aba.append_row(
-                ["ID", "Data", "Código", "Quantidade", "Tipo", "Status"],
-                value_input_option="USER_ENTERED",
-            ),
+            lambda: aba.append_row(CABECALHO_ACESSORIOS, value_input_option="USER_ENTERED"),
             tentativas=2,
         )
         return aba
+
+    linhas = _executar_sheets_com_retry(lambda: aba.get_all_values(), tentativas=2)
+    if not linhas and criar:
+        _executar_sheets_com_retry(
+            lambda: aba.append_row(CABECALHO_ACESSORIOS, value_input_option="USER_ENTERED"),
+            tentativas=2,
+        )
+    return aba
 
 
 @app.route('/consultar_acessorios', methods=['GET'])
