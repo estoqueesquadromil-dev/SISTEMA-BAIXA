@@ -931,6 +931,16 @@
         </div>
         <button class="btn-pesquisar" onclick="carregarDadosBaguetes()">Filtrar Baguetes</button>
     </div>
+    <div class="form-row" style="background: #eef4fc; padding: 12px 15px; border-radius: 6px; margin-top: 10px; border: 1px solid #cce0f5; align-items: flex-end;">
+    <div class="form-group" style="max-width: 190px;">
+        <label for="data-envio-perdas-baguete">Data para salvar em Perdas:</label>
+        <input type="date" id="data-envio-perdas-baguete">
+    </div>
+    <button type="button" id="btn-enviar-perdas-baguete" class="btn-salvar" style="width: auto; margin-top: 0; padding: 10px 18px;" onclick="enviarLiquidoBagueteParaPerdas(this)">
+        Enviar para Perdas (kg-m)
+    </button>
+    </div>
+
 
     <!-- Totais Superiores Líquidos (Perdas - Sucatas) -->
     <div style="display: flex; gap: 15px; margin: 20px 0; flex-wrap: wrap;">
@@ -1388,8 +1398,10 @@ document.addEventListener("DOMContentLoaded", function() {
 
     const elDataConferidos = document.getElementById('data-rec-conferidos');
     const elDataNomus = document.getElementById('data-rec-nomus');
+    const elDataEnvioBaguete = document.getElementById('data-envio-perdas-baguete');
     if (elDataConferidos) elDataConferidos.value = dataIso;
     if (elDataNomus) elDataNomus.value = dataIso;
+    if (elDataEnvioBaguete) elDataEnvioBaguete.value = dataIso;
 
     if (typeof configurarAutocompleteRec === 'function') {
         configurarAutocompleteRec('input-rec-conferidos', 'res-rec-conferidos');
@@ -3610,10 +3622,10 @@ async function validarSaldoERP() {
     
 
 async function carregarDadosBaguetes() {
-    let inicio = document.getElementById('data-inicio-b').value;
-    let fim = document.getElementById('data-fim-b').value;
-    let tbodyPerdas = document.querySelector('#tabela-baguetes-perdas tbody');
-    let tbodySucata = document.querySelector('#tabela-baguetes-sucata tbody');
+    const inicio = document.getElementById('data-inicio-b').value;
+    const fim = document.getElementById('data-fim-b').value;
+    const tbodyPerdas = document.querySelector('#tabela-baguetes-perdas tbody');
+    const tbodySucata = document.querySelector('#tabela-baguetes-sucata tbody');
 
     if (!inicio || !fim) {
         alert('Selecione a Data Início e a Data Fim.');
@@ -3624,83 +3636,180 @@ async function carregarDadosBaguetes() {
     tbodySucata.innerHTML = '<tr><td colspan="7" style="text-align: center;">A carregar...</td></tr>';
 
     try {
-        let resposta = await fetch(`/consultar_baguetes_periodo?inicio=${inicio}&fim=${fim}`);
-        let resultado = await resposta.json();
+        const resposta = await fetch(`/consultar_baguetes_periodo?inicio=${encodeURIComponent(inicio)}&fim=${encodeURIComponent(fim)}`);
+        if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
+        const resultado = await resposta.json();
 
         if (!resultado.sucesso) {
             alert('Erro ao carregar baguetes: ' + resultado.mensagem);
             return;
         }
 
-        let itensPerdas = resultado.perdas;
-        let itensSucata = resultado.sucatas;
+        const itensPerdas = resultado.perdas || [];
+        const itensSucata = resultado.sucatas || [];
 
         tbodyPerdas.innerHTML = '';
         tbodySucata.innerHTML = '';
 
-        let somasPerdas = { 'BB01B': 0, 'BJ03': 0, 'BJ05': 0, 'BJ06L': 0 };
-        let somasSucata = { 'BB01B': 0, 'BJ03': 0, 'BJ05': 0, 'BJ06L': 0 };
+        const somasPerdas = { 'BB01B': 0, 'BJ03': 0, 'BJ05': 0, 'BJ06L': 0 };
+        const somasSucata = { 'BB01B': 0, 'BJ03': 0, 'BJ05': 0, 'BJ06L': 0 };
 
-        // Preenche Tabela de Perdas
         if (itensPerdas.length === 0) {
             tbodyPerdas.innerHTML = '<tr><td colspan="7" style="text-align: center; color: #777;">Nenhuma perda registada.</td></tr>';
         } else {
             itensPerdas.forEach(item => {
-                let totalLinha = (item.medida * item.quantidade) / 100;
+                const medida = Number(item.medida) || 0;
+                const qtd = Number(item.quantidade) || 0;
+                const totalLinha = (medida * qtd) / 100;
                 somasPerdas[item.perfil] = (somasPerdas[item.perfil] || 0) + totalLinha;
 
-                let tr = document.createElement('tr');
+                const tr = document.createElement('tr');
                 tr.innerHTML = `
-                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px;">${item.data}</td>
-                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px; font-weight: bold;">${item.codigo}</td>
-                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px;">${item.quantidade}</td>
-                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px;">${item.tipo}</td>
-                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px; font-weight: bold; color: #0056b3;">${item.perfil}</td>
-                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px;">${item.medida.toLocaleString('pt-BR', {minimumFractionDigits: 1, maximumFractionDigits: 1})}</td>
-                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px; font-weight: bold;">${totalLinha.toLocaleString('pt-BR', {minimumFractionDigits: 3, maximumFractionDigits: 3})}</td>
+                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px;">${escapeHtml(item.data)}</td>
+                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px; font-weight: bold;">${escapeHtml(item.codigo)}</td>
+                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px;">${escapeHtml(qtd)}</td>
+                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px;">${escapeHtml(item.tipo)}</td>
+                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px; font-weight: bold; color: #0056b3;">${escapeHtml(item.perfil)}</td>
+                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px;">${medida.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</td>
+                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px; font-weight: bold;">${totalLinha.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })}</td>
                 `;
                 tbodyPerdas.appendChild(tr);
             });
         }
 
-        // Preenche Tabela de Sucata
         if (itensSucata.length === 0) {
             tbodySucata.innerHTML = '<tr><td colspan="7" style="text-align: center; color: #777;">Nenhum aproveitamento registado.</td></tr>';
         } else {
             itensSucata.forEach(item => {
-                let totalLinha = (item.medida * item.quantidade) / 100;
+                const medida = Number(item.medida) || 0;
+                const qtd = Number(item.quantidade) || 0;
+                const totalLinha = (medida * qtd) / 100;
                 somasSucata[item.perfil] = (somasSucata[item.perfil] || 0) + totalLinha;
 
-                let tr = document.createElement('tr');
+                const tr = document.createElement('tr');
                 tr.innerHTML = `
-                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px;">${item.data}</td>
-                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px; font-weight: bold;">${item.codigo}</td>
-                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px;">${item.quantidade}</td>
-                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px;">${item.tipo}</td>
-                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px; font-weight: bold; color: #28a745;">${item.perfil}</td>
-                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px;">${item.medida.toLocaleString('pt-BR', {minimumFractionDigits: 1, maximumFractionDigits: 1})}</td>
-                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px; font-weight: bold;">${totalLinha.toLocaleString('pt-BR', {minimumFractionDigits: 3, maximumFractionDigits: 3})}</td>
+                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px;">${escapeHtml(item.data)}</td>
+                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px; font-weight: bold;">${escapeHtml(item.codigo)}</td>
+                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px;">${escapeHtml(qtd)}</td>
+                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px;">${escapeHtml(item.tipo)}</td>
+                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px; font-weight: bold; color: #28a745;">${escapeHtml(item.perfil)}</td>
+                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px;">${medida.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</td>
+                    <td style="padding: 6px; border: 1px solid #ddd; font-size: 12px; font-weight: bold;">${totalLinha.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })}</td>
                 `;
                 tbodySucata.appendChild(tr);
             });
         }
 
-        // Calcula e Atualiza os Cartões Superiores (Líquido = Perdas - Sucata)
         ['bb01b', 'bj03', 'bj05', 'bj06l'].forEach(perf => {
-            let chave = perf.toUpperCase();
-            if (chave === 'BJ06L') chave = 'BJ06L';
-            let liquido = (somasPerdas[chave] || 0) - (somasSucata[chave] || 0);
-            let elementoLiquido = document.getElementById(`liquido-${perf}`);
+            const chave = perf.toUpperCase();
+            const liquido = (somasPerdas[chave] || 0) - (somasSucata[chave] || 0);
+            ultimoLiquidoBaguete[chave] = liquido;
+            const elementoLiquido = document.getElementById(`liquido-${perf}`);
             if (elementoLiquido) {
-                elementoLiquido.textContent = liquido.toLocaleString('pt-BR', {minimumFractionDigits: 3, maximumFractionDigits: 3});
+                elementoLiquido.textContent = liquido.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
             }
         });
-
     } catch (err) {
         console.error(err);
         alert('Erro ao processar dados.');
     }
 }
+
+
+
+let ultimoLiquidoBaguete = { BB01B: 0, BJ03: 0, BJ05: 0, BJ06L: 0 };
+let enviandoPerdasBaguete = false;
+
+function lerLiquidoCardBaguete(idElemento) {
+    const el = document.getElementById(idElemento);
+    if (!el) return 0;
+    const limpo = el.textContent
+        .trim()
+        .replace(/\./g, '')
+        .replace(',', '.');
+    const num = parseFloat(limpo);
+    return Number.isFinite(num) ? num : 0;
+}
+
+async function enviarLiquidoBagueteParaPerdas(botaoEl) {
+    if (enviandoPerdasBaguete) return;
+
+    const inputData = document.getElementById('data-envio-perdas-baguete');
+    const dataDestino = inputData ? inputData.value : '';
+    if (!dataDestino) {
+        alert('Escolha a data para salvar na aba de Perdas (kg-m).');
+        if (inputData) inputData.focus();
+        return;
+    }
+
+    const perfis = ['BB01B', 'BJ03', 'BJ05', 'BJ06L'];
+    const itensParaEnviar = [];
+
+    perfis.forEach(cod => {
+        const valorTela = lerLiquidoCardBaguete(`liquido-${cod.toLowerCase()}`);
+        const valorCache = Number(ultimoLiquidoBaguete[cod] || 0);
+        const valor = valorTela !== 0 ? valorTela : valorCache;
+        const qtdArredondada = Number(valor.toFixed(4));
+
+        if (Number.isFinite(qtdArredondada) && qtdArredondada > 0) {
+            itensParaEnviar.push({
+                data: dataDestino,
+                tipo: cod,
+                quantidade: qtdArredondada,
+                perfil: 'Não'
+            });
+        }
+    });
+
+    if (itensParaEnviar.length === 0) {
+        alert('Não há valores líquidos positivos filtrados para enviar.');
+        return;
+    }
+
+    const resumo = itensParaEnviar
+        .map(i => `${i.tipo}: ${i.quantidade.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })}`)
+        .join('\n');
+
+    if (!confirm(`Enviar para Perdas (kg-m) na data ${dataDestino} (Perfil: Não)?\n\n${resumo}`)) {
+        return;
+    }
+
+    const textoOriginal = botaoEl ? botaoEl.textContent : '';
+    enviandoPerdasBaguete = true;
+    if (botaoEl) {
+        botaoEl.disabled = true;
+        botaoEl.textContent = 'Enviando...';
+    }
+
+    try {
+        // Se o seu Flask usar outro endpoint para salvar lote de perdas, ajuste a rota aqui
+        const resposta = await fetch('/salvar_lote_perdas', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ itens: itensParaEnviar })
+        });
+        if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
+        const resultado = await resposta.json();
+
+        if (resultado.sucesso) {
+            alert(resultado.mensagem || 'Valores enviados para Perdas (kg-m) com sucesso!');
+        } else {
+            alert('Erro ao enviar: ' + (resultado.mensagem || 'Falha ao salvar.'));
+        }
+    } catch (err) {
+        console.error(err);
+        alert('Erro de comunicação ao enviar para Perdas (kg-m).');
+    } finally {
+        enviandoPerdasBaguete = false;
+        if (botaoEl) {
+            botaoEl.disabled = false;
+            botaoEl.textContent = textoOriginal || 'Enviar para Perdas (kg-m)';
+        }
+    }
+}
+
+
+    
 
 
 
